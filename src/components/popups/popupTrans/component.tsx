@@ -14,6 +14,7 @@ import {
 import DatabaseService from "../../../utils/storage/databaseService";
 import { checkPlugin } from "../../../utils/common";
 import { getTransStream } from "../../../utils/request/reader";
+import { getLocalAiConfig, localAiStream } from "../../../utils/request/localAi";
 declare var window: any;
 class PopupTrans extends React.Component<PopupTransProps, PopupTransState> {
   constructor(props: PopupTransProps) {
@@ -36,6 +37,33 @@ class PopupTrans extends React.Component<PopupTransProps, PopupTransState> {
   }
 
   handleTrans = async (text: string) => {
+    const aiCfg = await getLocalAiConfig().catch(() => null);
+    if (aiCfg && aiCfg.enabled) {
+      const target =
+        ConfigService.getReaderConfig("transTarget") ||
+        this.state.transTarget ||
+        "Simplified Chinese";
+      let first = true;
+      try {
+        await localAiStream(
+          "Translate the following text into " + target + ". Return the translation only.\n\n" + text,
+          "You are a professional translator. Output only the translated text.",
+          (chunk) => {
+            if (first) {
+              this.setState({ translatedText: chunk, isAddNew: false });
+              first = false;
+            } else {
+              this.setState({ translatedText: this.state.translatedText + chunk });
+            }
+          },
+          () => this.setState({ isFinishOutput: true })
+        );
+      } catch (e: any) {
+        console.error(e);
+        this.setState({ translatedText: e?.message || "Translation failed", isFinishOutput: true });
+      }
+      return;
+    }
     if (
       this.state.transService &&
       this.state.transService !== "official-ai-trans-plugin"

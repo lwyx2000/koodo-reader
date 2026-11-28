@@ -98,6 +98,176 @@ console.log('- Storage type:', storage.getFilename ? 'diskStorage' : 'unknown');
 console.log('- Max file size:', `${MAX_FILE_SIZE / (1024 * 1024)}MB`);
 
 // 书籍上传接口
+
+// ===== AI provider config (OpenAI-compatible) =====
+// Stored outside ebook dir so it is never listed as a book. API key stays server-side.
+const AI_CONFIG_DIR = process.env.AI_CONFIG_DIR || path.join(UPLOADS_DIR, 'ai');
+const AI_CONFIG_PATH = path.join(AI_CONFIG_DIR, 'config.json');
+if (!fs.existsSync(AI_CONFIG_DIR)) {
+  fs.mkdirSync(AI_CONFIG_DIR, { recursive: true });
+}
+function readAiConfig() {
+  try {
+    if (!fs.existsSync(AI_CONFIG_PATH)) return { enabled: false, baseUrl: '', apiKey: '', model: '' };
+    const c = JSON.parse(fs.readFileSync(AI_CONFIG_PATH, 'utf8'));
+    return {
+      enabled: !!c.enabled,
+      baseUrl: c.baseUrl || '',
+      apiKey: c.apiKey || '',
+      model: c.model || '',
+      updatedAt: c.updatedAt || ''
+    };
+  } catch (e) {
+    console.error('Read AI config error:', e);
+    return { enabled: false, baseUrl: '', apiKey: '', model: '' };
+  }
+}
+function maskKey(k) {
+  if (!k) return '';
+  return k.length <= 8 ? '****' : k.slice(0, 4) + '****' + k.slice(-4);
+}
+
+app.get('/api/ai/config', (req, res) => {
+  const c = readAiConfig();
+  res.json({
+    enabled: c.enabled,
+    baseUrl: c.baseUrl,
+    apiKeyMasked: maskKey(c.apiKey),
+    model: c.model,
+    updatedAt: c.updatedAt
+  });
+});
+
+app.post('/api/ai/config', (req, res) => {
+  const b = req.body || {};
+  const baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
+  const model = String(b.model || '').trim();
+  const apiKey = String(b.apiKey || '').trim();
+  const prev = readAiConfig();
+  const cfg = {
+    enabled: !!b.enabled,
+    baseUrl,
+    apiKey: apiKey || prev.apiKey,
+    model,
+    updatedAt: new Date().toISOString()
+  };
+  if (!baseUrl || !cfg.apiKey || !model) {
+    return res.status(400).json({ error: 'baseUrl, apiKey and model are required' });
+  }
+  try {
+    fs.writeFileSync(AI_CONFIG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+    res.json({ ok: true, enabled: cfg.enabled, baseUrl, apiKeyMasked: maskKey(cfg.apiKey), model, updatedAt: cfg.updatedAt });
+  } catch (e) {
+    console.error('Save AI config error:', e);
+    res.status(500).json({ error: 'Failed to save AI config' });
+  }
+});
+
+app.delete('/api/ai/config', (req, res) => {
+  try {
+    if (fs.existsSync(AI_CONFIG_PATH)) fs.unlinkSync(AI_CONFIG_PATH);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('Delete AI config error:', e);
+    res.status(500).json({ error: 'Failed to delete AI config' });
+  }
+});
+
+// POST /api/ai/chat: OpenAI-compatible streaming proxy.
+// body: { prompt, system?, stream?, temperature? }
+app.post('/api/ai/chat', async (req, res) => {
+  const c = readAiConfig();
+  if (!c.enabled || !c.baseUrl || !c.apiKey || !c.model) {
+    return res.status(400).json({ error: 'AI provider not configured' });
+  }
+  const b = req.body || {};
+  const prompt = String(b.prompt || '');
+  if (!prompt) return res.status(400).json({ error: 'prompt is required' });
+  const system = String(b.system || 'You are a helpful assistant.');
+  const useStream = b.stream !== false;
+  const payload = {
+    model: c.model,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: prompt }
+    ],
+    stream: useStream,
+    temperature: typeof b.temperature === 'number' ? b.temperature : 0.3
+  };
+  const url = c.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  try {
+    const upstream = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + c.apiKey
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(120000)
+    });
+    if (!upstream.ok) {
+      const txt = await upstream.text();
+      console.error('AI upstream error', upstream.status, txt.slice(0, 300));
+      return res.status(502).json({ error: 'AI provider error: ' + upstream.status, detail: txt.slice(0, 300) });
+    }
+    if (useStream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      const reader = upstream.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line || !line.startsWith('data:')) continue;
+          const data = line.slice(5).trim();
+          if (data === '[DONE]') continue;
+          try {
+            const obj = JSON.parse(data);
+            const delta = obj.choices && obj.choices[0] && obj.choices[0].delta && obj.choices[0].delta.content;
+            if (delta) res.write('data: ' + JSON.stringify({ text: delta }) + '\n\n');
+          } catch (e) { /* ignore malformed chunk */ }
+        }
+      }
+      res.write('data: ' + JSON.stringify({ done: true }) + '\n\n');
+      res.end();
+    } else {
+      const obj = await upstream.json();
+      const text = obj.choices && obj.choices[0] && obj.choices[0].message && obj.choices[0].message.content;
+      res.json({ text: text || '' });
+    }
+  } catch (e) {
+    console.error('AI proxy error:', e);
+    if (!res.headersSent) res.status(502).json({ error: 'AI request failed: ' + (e.message || e) });
+    else res.end();
+  }
+});
+
+app.get('/api/ai/ping', async (req, res) => {
+  const c = readAiConfig();
+  if (!c.enabled || !c.baseUrl || !c.apiKey || !c.model) {
+    return res.status(400).json({ ok: false, error: 'AI provider not configured' });
+  }
+  try {
+    const upstream = await fetch(c.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + c.apiKey },
+      body: JSON.stringify({ model: c.model, messages: [{ role: 'user', content: 'Reply with OK only.' }], stream: false, max_tokens: 5 }),
+      signal: AbortSignal.timeout(20000)
+    });
+    const txt = await upstream.text();
+    res.json({ ok: upstream.ok, status: upstream.status, detail: txt.slice(0, 300) });
+  } catch (e) {
+    res.json({ ok: false, error: e.message || String(e) });
+  }
+});
+
 app.post('/api/books/upload', function(req, res) {
   console.log('Received upload request');
   console.log('Request body:', req.body);

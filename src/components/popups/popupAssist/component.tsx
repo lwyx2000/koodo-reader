@@ -16,6 +16,7 @@ import toast from "react-hot-toast";
 import DatabaseService from "../../../utils/storage/databaseService";
 import { checkPlugin } from "../../../utils/common";
 import { getSummaryStream } from "../../../utils/request/reader";
+import { getLocalAiConfig, localAiStream } from "../../../utils/request/localAi";
 declare var window: any;
 class PopupAssist extends React.Component<PopupAssistProps, PopupAssistState> {
   constructor(props: PopupAssistProps) {
@@ -51,6 +52,25 @@ class PopupAssist extends React.Component<PopupAssistProps, PopupAssistState> {
   handleSummary = async (text: string) => {
     let sumText = "";
     try {
+      const aiCfg = await getLocalAiConfig().catch(() => null);
+      if (aiCfg && aiCfg.enabled) {
+        const target =
+          ConfigService.getReaderConfig("sumTarget") || this.state.sumTarget || "English";
+        let first = true;
+        await localAiStream(
+          "Summarize the following text in " + target + ".\n\n" + text,
+          "You are a reading assistant. Produce a clear, concise summary.",
+          (chunk) => {
+            if (first) {
+              this.setState({ sumText: chunk, isAddNew: false });
+              first = false;
+            } else {
+              this.setState({ sumText: this.state.sumText + chunk });
+            }
+          }
+        );
+        return;
+      }
       if (
         this.state.sumService &&
         this.state.sumService !== "official-ai-assistant-plugin"
