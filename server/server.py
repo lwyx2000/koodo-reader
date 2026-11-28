@@ -71,6 +71,12 @@ db.executescript(
         data TEXT NOT NULL,
         fetched_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS progress (
+        book_id TEXT PRIMARY KEY,
+        percentage REAL NOT NULL DEFAULT 0,
+        location TEXT,
+        updated_at TEXT NOT NULL
+    );
     """
 )
 db.commit()
@@ -114,6 +120,34 @@ def active_books():
     return [row_to_book(r) for r in rows]
 
 
+def attach_progress(books):
+    """把阅读进度并到书目上（progress 0-100 / progress_at / progress_location）。
+
+    进度单独一张表，因为它是高频写入的，混进 books 会让 updated_at 一直变，
+    导致同步时把书目标记成「有更新」并反复推送。
+    """
+    if not books:
+        return books
+    ids = [b["id"] for b in books]
+    result = {}
+    with DB_LOCK:
+        for i in range(0, len(ids), 400):
+            chunk = ids[i:i + 400]
+            marks = ",".join("?" for _ in chunk)
+            rows = db.execute(
+                "SELECT book_id,percentage,location,updated_at FROM progress WHERE book_id IN (" + marks + ")",
+                chunk,
+            ).fetchall()
+            for row in rows:
+                result[row["book_id"]] = dict(row)
+    for book in books:
+        p = result.get(book["id"])
+        book["progress"] = round(float(p["percentage"]), 2) if p else 0
+        book["progress_at"] = p["updated_at"] if p else None
+        book["progress_location"] = p["location"] if p else None
+    return books
+
+
 def compute_stats(books):
     now = datetime.now(timezone.utc)
     cutoff30 = (now - timedelta(days=30)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -129,10 +163,18 @@ def compute_stats(books):
     with_cover = 0
     recent7 = 0
     recent30 = 0
+    in_progress = 0
+    finished = 0
 
     for book in books:
         by_type[book.get("type") or "unknown"] += 1
         by_status[book.get("status") or "未标记"] += 1
+        pct = float(book.get("progress") or 0)
+        if pct > 0:
+            if pct >= 99:
+                finished += 1
+            else:
+                in_progress += 1
         for tag in book.get("tags") or []:
             tag = str(tag).strip()
             if tag:
@@ -181,6 +223,8 @@ def compute_stats(books):
         "ebookWithFile": ebook_with_file,
         "withIsbn": with_isbn,
         "withCover": with_cover,
+        "inProgress": in_progress,
+        "finished": finished,
         "generatedAt": now_iso(),
     }
 
@@ -574,7 +618,9 @@ def enrich_book(book_id):
         current = book.get(key)
         current_text = str(current).strip() if current not in (None, "") else ""
         # 标题如果只是从文件名抄来的占位符（如 1752564509550），允许换成文件里的真书名
-        placeholder_title = key == "title" and current_text == stem
+        placeholder_title = key == "title" and (
+            current_text == stem or re.fullmatch(r"[0-9\s._-]{6,}", current_text or "")
+        )
         if current_text and not placeholder_title:
             continue  # 已有内容，不覆盖
         changes[key] = value
@@ -616,6 +662,66 @@ def enrich_book(book_id):
 
 
 
+def is_missing_meta(book):
+    """判断这本书是否值得跑一次「同步封面信息」。"""
+    if not book.get("filename"):
+        return False
+    if not book.get("cover_url"):
+        return True
+    if not str(book.get("author") or "").strip():
+        return True
+    stem = os.path.splitext(str(book.get("filename")))[0]
+    if str(book.get("title") or "").strip() == stem:
+        return True
+    return False
+
+
+def enrich_many(mode="missing", limit=50):
+    """批量从 EPUB 里补封面与元数据。
+
+    只处理 epub（其它格式没有统一的元数据容器），默认跳过信息已经齐全的书。
+    """
+    limit = max(1, min(int(limit or 50), 200))
+    with DB_LOCK:
+        rows = db.execute(
+            "SELECT * FROM books WHERE deleted=0 AND type='ebook' AND filename IS NOT NULL AND filename<>''"
+        ).fetchall()
+    books = [row_to_book(r) for r in rows]
+    if mode != "force":
+        books = [b for b in books if b.get("filename", "").lower().endswith(".epub")]
+        books = [b for b in books if is_missing_meta(b)]
+    else:
+        books = [b for b in books if b.get("filename", "").lower().endswith(".epub")]
+
+    items = []
+    updated = unchanged = failed = 0
+    for book in books[:limit]:
+        res = enrich_book(book["id"])
+        if res.get("error"):
+            failed += 1
+            items.append({"id": book["id"], "title": book.get("title"), "error": res["error"]})
+            continue
+        changed = res.get("updated") or {}
+        if changed:
+            updated += 1
+            items.append({
+                "id": book["id"],
+                "title": (res.get("book") or {}).get("title") or book.get("title"),
+                "updated": list(changed.keys()),
+            })
+        else:
+            unchanged += 1
+    return {
+        "scanned": min(len(books), limit),
+        "total": len(books),
+        "remaining": max(0, len(books) - limit),
+        "updated": updated,
+        "unchanged": unchanged,
+        "failed": failed,
+        "items": items,
+    }
+
+
 def send_json(handler, code, obj):
     body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     handler.send_response(code)
@@ -653,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
             return send_json(self, 200, {"ok": True, "time": now_iso()})
 
         if path == "/api/stats":
-            return send_json(self, 200, compute_stats(active_books()))
+            return send_json(self, 200, compute_stats(attach_progress(active_books())))
 
         if path == "/api/app/version":
             return send_json(self, 200, read_app_version())
@@ -663,7 +769,8 @@ class Handler(BaseHTTPRequestHandler):
                 "name": "book-library-api",
                 "docs": [
                     "/api/health", "/api/stats", "/api/app/version",
-                    "/api/books", "/api/isbn/{isbn}", "/api/files/{filename}",
+                    "/api/books", "/api/books/batch/enrich", "/api/books/{id}/enrich",
+                    "/api/progress", "/api/isbn/{isbn}", "/api/files/{filename}",
                     "/download"
                 ],
             })
@@ -681,7 +788,21 @@ class Handler(BaseHTTPRequestHandler):
             sql = "SELECT * FROM books WHERE " + " AND ".join(where) + " ORDER BY updated_at DESC"
             with DB_LOCK:
                 rows = db.execute(sql, args).fetchall()
-            return send_json(self, 200, {"books": [row_to_book(r) for r in rows], "serverTime": now_iso()})
+            return send_json(self, 200, {"books": attach_progress([row_to_book(r) for r in rows]), "serverTime": now_iso()})
+
+        if path == "/api/progress":
+            since = (query.get("since") or [""])[0]
+            sql = "SELECT * FROM progress"
+            args = []
+            if since:
+                sql += " WHERE updated_at>?"
+                args.append(since)
+            with DB_LOCK:
+                rows = db.execute(sql + " ORDER BY updated_at", args).fetchall()
+            return send_json(self, 200, {
+                "progress": [dict(r) for r in rows],
+                "serverTime": now_iso(),
+            })
 
         if path.startswith("/api/isbn/"):
             return send_json(self, 200, get_isbn_meta(path[len("/api/isbn/"):]))
@@ -835,7 +956,49 @@ class Handler(BaseHTTPRequestHandler):
             where, args = (["updated_at>?"], [since]) if since else (["1=1"], [])
             with DB_LOCK:
                 rows = db.execute("SELECT * FROM books WHERE " + " AND ".join(where) + " ORDER BY updated_at", args).fetchall()
-            return send_json(self, 200, {"applied": applied, "books": [row_to_book(r) for r in rows], "serverTime": now_iso()})
+            return send_json(self, 200, {"applied": applied, "books": attach_progress([row_to_book(r) for r in rows]), "serverTime": now_iso()})
+
+        if path == "/api/progress":
+            body = self.read_json()
+            items = body.get("items")
+            if items is None and body.get("book_id"):
+                items = [body]
+            if not isinstance(items, list):
+                return send_json(self, 400, {"error": "items must be a list"})
+            applied = []
+            with DB_LOCK:
+                for item in items:
+                    bid = str(item.get("book_id") or "").strip()
+                    if not bid:
+                        continue
+                    ts = item.get("updated_at") or now_iso()
+                    try:
+                        pct = max(0.0, min(100.0, float(item.get("percentage") or 0)))
+                    except (TypeError, ValueError):
+                        pct = 0.0
+                    location = item.get("location")
+                    if location is not None and not isinstance(location, str):
+                        location = json.dumps(location, ensure_ascii=False)
+                    existing = db.execute(
+                        "SELECT updated_at FROM progress WHERE book_id=?", (bid,)
+                    ).fetchone()
+                    if existing and existing["updated_at"] and existing["updated_at"] > ts:
+                        continue  # 别的端有更新的记录，保留它
+                    db.execute(
+                        "INSERT INTO progress(book_id,percentage,location,updated_at) VALUES(?,?,?,?) "
+                        "ON CONFLICT(book_id) DO UPDATE SET percentage=excluded.percentage,"
+                        "location=excluded.location,updated_at=excluded.updated_at",
+                        (bid, pct, location, ts),
+                    )
+                    applied.append(bid)
+                db.commit()
+            return send_json(self, 200, {"applied": applied, "serverTime": now_iso()})
+
+        if path == "/api/books/batch/enrich":
+            body = self.read_json()
+            mode = body.get("mode") or "missing"
+            limit = int(body.get("limit") or 50)
+            return send_json(self, 200, enrich_many(mode, limit))
 
         if path.startswith("/api/books/") and path.endswith("/enrich"):
             bid = urllib.parse.unquote(path[len("/api/books/"):-len("/enrich")])
