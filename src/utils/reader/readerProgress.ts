@@ -20,7 +20,9 @@ export interface StoredLocation {
 }
 
 let cache: { at: number; map: Map<string, ProgressItem> } | null = null;
+let failedAt = 0;
 const CACHE_MS = 20000;
+const FAIL_BACKOFF_MS = 60000;
 let lastPush = 0;
 let pending: ProgressItem | null = null;
 let flushTimer: any = null;
@@ -52,8 +54,10 @@ export function writeLocal(bookKey: string, location: StoredLocation) {
 /** 带超时的 GET，阅读页不能被进度请求拖住 */
 async function fetchProgress(): Promise<Map<string, ProgressItem>> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.map;
+  // 上次失败后一分钟内不再尝试，离线读书不能被 2s 超时拖慢每次打开
+  if (failedAt && Date.now() - failedAt < FAIL_BACKOFF_MS) return cache?.map || new Map();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+  const timer = setTimeout(() => controller.abort(), 1800);
   try {
     const res = await fetch(`${getApiBase()}/progress`, {
       signal: controller.signal,
@@ -63,7 +67,11 @@ async function fetchProgress(): Promise<Map<string, ProgressItem>> {
     const map = new Map<string, ProgressItem>();
     for (const item of data.progress || []) map.set(item.book_id, item);
     cache = { at: Date.now(), map };
+    failedAt = 0;
     return map;
+  } catch (e) {
+    failedAt = Date.now();
+    throw e;
   } finally {
     clearTimeout(timer);
   }
@@ -81,6 +89,7 @@ function timeOf(value?: string | null) {
 export async function pullProgress(book: Book): Promise<boolean> {
   const serverId = (book as any).serverId;
   if (!serverId) return false;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
   try {
     const map = await fetchProgress();
     const remote = map.get(serverId);
