@@ -11,7 +11,11 @@ export function newId() {
 
 export async function allBooks() {
   const out = []
-  await books.iterate((value) => out.push(value))
+  // localforage 的 iterate 在回调返回非 undefined 时会中止遍历，
+  // 所以这里必须用块体（返回值 undefined），不能用 `(v) => out.push(v)`
+  await books.iterate((value) => {
+    out.push(value)
+  })
   return out.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))
 }
 
@@ -38,7 +42,9 @@ export async function deleteBook(id) {
 
 export async function pendingChanges() {
   const out = []
-  await queue.iterate((value) => out.push(value))
+  await queue.iterate((value) => {
+    out.push(value)
+  })
   return out
 }
 
@@ -53,7 +59,9 @@ export async function queueUpload(filename, blob, book) {
 
 export async function pendingUploads() {
   const out = []
-  await uploads.iterate((value) => out.push(value))
+  await uploads.iterate((value) => {
+    out.push(value)
+  })
   return out
 }
 
@@ -67,4 +75,28 @@ export async function getMeta(key, fallback = '') {
 
 export async function setMeta(key, value) {
   await meta.setItem(key, value)
+}
+
+/** 待同步数量：本地变更队列 + 待上传文件 */
+export async function pendingCounts() {
+  let changes = 0
+  let uploadCount = 0
+  await queue.iterate(() => {
+    changes++
+  })
+  await uploads.iterate(() => {
+    uploadCount++
+  })
+  return { changes, uploads: uploadCount }
+}
+
+/**
+ * 清空本机缓存并重新从服务端拉取。
+ * 只动 localforage，不碰服务端数据；清完由调用方 bootstrap 重建。
+ */
+export async function clearLocalData() {
+  await books.clear()
+  await queue.clear()
+  await uploads.clear()
+  await meta.clear()
 }

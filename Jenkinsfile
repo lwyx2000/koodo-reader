@@ -40,6 +40,32 @@ pipeline {
             }
         }
 
+        // Android 包只在装了 Android SDK 的节点上构建；APK 不进 git，
+        // 构建完成后和 version.json 一起落到宿主的 /mnt/mydatac/book-library-apk，
+        // 由 koodo-web 的 /apk/ 与 book-library-api 的 /download/ 同时对外分发。
+        stage('Build Android APK') {
+            when {
+                expression {
+                    fileExists('mobile/package.json') &&
+                    (env.ANDROID_HOME != null || fileExists('mobile/android/local.properties'))
+                }
+            }
+            steps {
+                script {
+                    def nodeHome = tool 'nodejs'
+                    env.PATH = "${nodeHome}/bin:${env.PATH}"
+                }
+                sh '''
+                    set -e
+                    cd mobile
+                    npm config set registry https://registry.npmmirror.com
+                    npm install --legacy-peer-deps
+                    npm run apk
+                    ls -lh ../apk/
+                '''
+            }
+        }
+
         // 同步源码配置 + build 产物到宿主部署目录；电子书数据在 /mnt/mydatac/ebook，不受影响
         stage('Sync to 53') {
             steps {
@@ -55,6 +81,14 @@ pipeline {
                     ssh -o StrictHostKeyChecking=no sos@192.168.3.53 \
                       "cd $DEPLOY_DIR && tar xzf koodo-src.tgz && rm -f koodo-src.tgz"
                     rm -f /tmp/koodo-src.tgz
+
+                    # 本次构建出了 APK 才上传，避免覆盖线上可用版本
+                    if [ -f apk/book-library-debug.apk ]; then
+                      ssh -o StrictHostKeyChecking=no sos@192.168.3.53 \
+                        "mkdir -p /mnt/mydatac/book-library-apk"
+                      scp -o StrictHostKeyChecking=no apk/book-library-debug.apk apk/version.json \
+                        sos@192.168.3.53:/mnt/mydatac/book-library-apk/
+                    fi
                 '''
             }
         }

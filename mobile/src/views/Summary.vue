@@ -1,19 +1,12 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { api } from '../api'
+import { computed } from 'vue'
 
-const props = defineProps({ books: { type: Array, default: () => [] } })
-const emit = defineEmits(['open'])
-
-const serverStats = ref(null)
-
-onMounted(async () => {
-  try {
-    serverStats.value = await api.stats()
-  } catch (e) {
-    // 离线时使用本机缓存统计
-  }
+const props = defineProps({
+  books: { type: Array, default: () => [] },
+  serverTotal: { type: Number, default: null },
+  online: { type: Boolean, default: false }
 })
+const emit = defineEmits(['open'])
 
 function formatSize(bytes) {
   const n = Number(bytes || 0)
@@ -70,8 +63,18 @@ const localStats = computed(() => {
   }
 })
 
-const stats = computed(() => serverStats.value || localStats.value)
-const source = computed(() => (serverStats.value ? '服务端统计' : '本机缓存统计'))
+// 统计始终以本机缓存为准：本机是完整副本，实体书即使还没上传也能正确计数。
+// 云端总数只用于对比提示，避免出现「云端有、本机没同步」时数字自相矛盾。
+const stats = computed(() => localStats.value)
+const cloudDiff = computed(() => {
+  if (props.serverTotal === null) return 0
+  return props.serverTotal - localStats.value.total
+})
+const source = computed(() => {
+  if (!props.online) return '本机 · 离线'
+  if (props.serverTotal === null) return '本机'
+  return cloudDiff.value === 0 ? '本机 · 云端一致' : '本机 · 待同步'
+})
 const recent = computed(() => liveBooks.value.slice(0, 5))
 const statusRows = computed(() => Object.entries(stats.value.byStatus || {}).sort((a, b) => b[1] - a[1]).slice(0, 10))
 const tagRows = computed(() => Object.entries(stats.value.byTag || {}).sort((a, b) => b[1] - a[1]).slice(0, 12))
@@ -87,6 +90,8 @@ const maxMonth = computed(() => Math.max(1, ...(stats.value.monthly || []).map((
       </div>
       <span class="count-pill">{{ source }}</span>
     </div>
+    <p v-if="cloudDiff > 0" class="muted" style="margin: -6px 2px 12px">云端还有 {{ cloudDiff }} 本未同步到本机，下拉刷新即可拉取。</p>
+    <p v-else-if="cloudDiff < 0" class="muted" style="margin: -6px 2px 12px">本机有 {{ -cloudDiff }} 本尚未上传到云端。</p>
 
     <div class="stat-grid">
       <div class="stat"><span class="muted">全部藏书</span><b>{{ stats.total }}</b></div>

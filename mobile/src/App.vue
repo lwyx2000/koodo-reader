@@ -1,25 +1,42 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import Ebooks from './views/Ebooks.vue'
 import PhysicalBooks from './views/PhysicalBooks.vue'
 import Summary from './views/Summary.vue'
+import Me from './views/Me.vue'
 import ImportSheet from './components/ImportSheet.vue'
 import BookDetail from './views/BookDetail.vue'
-import Settings from './views/Settings.vue'
-import { allBooks } from './db'
-import { bootstrap, syncNow } from './sync'
+import { allBooks, pendingCounts } from './db'
+import { bootstrap, syncNow, ping } from './sync'
+import { api, getBase } from './api'
 import { checkUpdate, downloadAndInstall } from './updater'
+import { haptic } from './haptics'
 
 const active = ref('ebook')
 const books = ref([])
 const showImport = ref(false)
 const importMode = ref('menu')
 const selected = ref(null)
-const showSettings = ref(false)
 const status = ref('')
 const updateInfo = ref(null)
 const updating = ref(false)
 const updateMsg = ref('')
+
+const online = ref(false)
+const syncing = ref(false)
+const refreshing = ref(false)
+const pendingLeft = ref(0)
+const lastSyncLocal = ref('')
+const serverTotal = ref(null)
+
+const searchOpen = ref(false)
+const query = ref('')
+const searchInput = ref(null)
+const sortMode = ref('recent')
+
+const scroller = ref(null)
+const pullHeight = ref(0)
+const pullReady = computed(() => pullHeight.value >= 58)
 
 const tabs = [
   {
@@ -34,11 +51,7 @@ const tabs = [
   {
     key: 'physical',
     label: '实体书',
-    icon: [
-      'M21 8.5 12 3 3 8.5l9 5.5 9-5.5Z',
-      'M3 8.5V17l9 5 9-5V8.5',
-      'M12 14v8'
-    ],
+    icon: ['M21 8.5 12 3 3 8.5l9 5.5 9-5.5Z', 'M3 8.5V17l9 5 9-5V8.5', 'M12 14v8'],
     comp: PhysicalBooks
   },
   {
@@ -46,16 +59,58 @@ const tabs = [
     label: '汇总',
     icon: ['M4 20V10', 'M10 20V4', 'M16 20v-7', 'M22 20H2'],
     comp: Summary
+  },
+  {
+    key: 'me',
+    label: '我的',
+    icon: ['M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2', 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'],
+    comp: Me
   }
 ]
 
 const activeBooks = computed(() => books.value.filter((b) => !b.deleted))
+const ebookCount = computed(() => activeBooks.value.filter((b) => b.type === 'ebook').length)
+const physicalCount = computed(() => activeBooks.value.filter((b) => b.type === 'physical').length)
+const totalCount = computed(() => activeBooks.value.length)
 const currentTab = computed(() => tabs.find((t) => t.key === active.value) || tabs[0])
+const isListTab = computed(() => active.value === 'ebook' || active.value === 'physical')
+const apiHost = computed(() => {
+  try {
+    return new URL(getBase()).host
+  } catch (e) {
+    return '后端'
+  }
+})
+
+const filteredBooks = computed(() => {
+  let list = activeBooks.value
+  if (isListTab.value) list = list.filter((b) => b.type === active.value)
+  const q = query.value.trim().toLowerCase()
+  if (q) {
+    list = list.filter((b) =>
+      [b.title, b.author, b.publisher, b.isbn, (b.tags || []).join(' ')]
+        .some((v) => String(v || '').toLowerCase().includes(q))
+    )
+  }
+  const sorted = [...list]
+  if (sortMode.value === 'title') sorted.sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh'))
+  else if (sortMode.value === 'author') sorted.sort((a, b) => String(a.author || '').localeCompare(String(b.author || ''), 'zh'))
+  else sorted.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+  return sorted
+})
+
 const tabCount = computed(() => {
   if (active.value === 'summary') return activeBooks.value.length
-  return activeBooks.value.filter((b) => b.type === active.value).length
+  if (active.value === 'me') return 0
+  return filteredBooks.value.length
 })
-const sectionEyebrow = computed(() => (active.value === 'summary' ? '阅读数据' : '我的书架'))
+
+const sectionEyebrow = computed(() => {
+  if (active.value === 'summary') return '阅读数据'
+  if (query.value.trim()) return '搜索结果'
+  return '我的书架'
+})
+
 const updateNotes = computed(() => {
   const notes = updateInfo.value && updateInfo.value.notes
   return Array.isArray(notes) ? notes.join('，') : notes || '点击更新'
@@ -63,6 +118,11 @@ const updateNotes = computed(() => {
 
 async function reload() {
   books.value = await allBooks()
+  try {
+    pendingLeft.value = (await pendingCounts()).changes
+  } catch (e) {
+    /* ignore */
+  }
 }
 
 function openImport(mode = 'menu') {
@@ -70,16 +130,52 @@ function openImport(mode = 'menu') {
   showImport.value = true
 }
 
-async function doSync() {
-  status.value = '同步中…'
+async function doSync(manual = true) {
+  if (syncing.value) return
+  syncing.value = true
+  if (manual) status.value = '同步中…'
   try {
-    await syncNow()
+    const reachable = await ping()
+    online.value = reachable
+    if (!reachable) {
+      if (manual) status.value = '离线，已使用本机缓存'
+      return
+    }
+    const result = await syncNow()
+    lastSyncLocal.value = new Date().toISOString()
+    pendingLeft.value = result.pending
     await reload()
-    status.value = '已同步'
+    try {
+      const s = await api.stats()
+      serverTotal.value = s.total
+    } catch (e) {
+      /* 统计失败不影响同步结果 */
+    }
+    if (manual) status.value = result.pending ? `已同步，${result.pending} 项待上传` : '已与后端同步'
   } catch (e) {
-    status.value = '离线，已本地缓存'
+    online.value = false
+    if (manual) status.value = '同步失败：' + (e.message || '网络异常')
+  } finally {
+    syncing.value = false
+    setTimeout(() => (status.value = ''), 2600)
   }
-  setTimeout(() => (status.value = ''), 2500)
+}
+
+async function refresh() {
+  if (refreshing.value) return
+  refreshing.value = true
+  haptic(8)
+  const started = Date.now()
+  try {
+    await doSync(false)
+    await reload()
+  } finally {
+    const wait = Math.max(0, 500 - (Date.now() - started))
+    setTimeout(() => {
+      refreshing.value = false
+      pullHeight.value = 0
+    }, wait)
+  }
 }
 
 async function installUpdate() {
@@ -97,47 +193,198 @@ async function installUpdate() {
   }
 }
 
+function toggleSearch() {
+  searchOpen.value = !searchOpen.value
+  if (searchOpen.value) {
+    nextTick(() => searchInput.value && searchInput.value.focus())
+  } else {
+    query.value = ''
+  }
+}
+
+function openBook(book) {
+  selected.value = book
+}
+
+/** 统一返回入口：原生返回键与边缘手势都走这里；返回 false 表示已在首页 */
+function goBack() {
+  if (showImport.value) {
+    showImport.value = false
+    return true
+  }
+  if (selected.value) {
+    selected.value = null
+    reload()
+    return true
+  }
+  if (searchOpen.value) {
+    query.value = ''
+    searchOpen.value = false
+    return true
+  }
+  if (active.value !== 'ebook') {
+    active.value = 'ebook'
+    return true
+  }
+  return false
+}
+
+window.__handleBack = goBack
+
+/* ---------- 下拉刷新 ---------- */
+let pullStart = null
+
+function onTouchStart(e) {
+  const el = scroller.value
+  if (!el || refreshing.value || el.scrollTop > 0) return
+  pullStart = { y: e.touches[0].clientY, x: e.touches[0].clientX }
+}
+
+function onTouchMove(e) {
+  if (!pullStart) return
+  const dy = e.touches[0].clientY - pullStart.y
+  const dx = Math.abs(e.touches[0].clientX - pullStart.x)
+  if (dy <= 0 || dx > dy) return
+  const dist = Math.min(92, dy * 0.52)
+  pullHeight.value = dist
+  if (dist > 4 && e.cancelable) e.preventDefault()
+}
+
+function onTouchEnd() {
+  if (!pullStart) return
+  const trigger = pullHeight.value >= 58
+  pullStart = null
+  if (trigger) {
+    pullHeight.value = 46
+    refresh()
+  } else {
+    pullHeight.value = 0
+  }
+}
+
+/* ---------- 左边缘右滑返回 ---------- */
+let edgeStart = null
+
+function onEdgeStart(e) {
+  if (e.touches.length !== 1) return
+  if (!showImport.value && !selected.value && active.value === 'ebook' && !searchOpen.value) return
+  const t = e.touches[0]
+  if (t.clientX > 28) return
+  edgeStart = { x: t.clientX, y: t.clientY }
+}
+
+function onEdgeMove(e) {
+  if (!edgeStart) return
+  const t = e.touches[0]
+  const dx = t.clientX - edgeStart.x
+  const dy = Math.abs(t.clientY - edgeStart.y)
+  if (dx > 70 && dy < 60) {
+    edgeStart = null
+    haptic(10)
+    goBack()
+  }
+}
+
+function onEdgeEnd() {
+  edgeStart = null
+}
+
+/* ---------- 自动同步 ---------- */
+let syncTimer = null
+
+function tick() {
+  if (document.visibilityState !== 'visible' || refreshing.value || syncing.value) return
+  if (localStorage.getItem('booklib.autoSync') === 'off') return
+  doSync(false)
+}
+
+function onVisible() {
+  if (document.visibilityState === 'visible') doSync(false)
+}
+
 onMounted(async () => {
   await bootstrap()
   await reload()
-  doSync()
+  doSync(false)
   const info = await checkUpdate()
   if (info) updateInfo.value = info
+
+  const el = scroller.value
+  if (el) {
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: false })
+    el.addEventListener('touchend', onTouchEnd)
+    el.addEventListener('touchcancel', onTouchEnd)
+  }
+  document.addEventListener('touchstart', onEdgeStart, { passive: true })
+  document.addEventListener('touchmove', onEdgeMove, { passive: true })
+  document.addEventListener('touchend', onEdgeEnd)
+  document.addEventListener('visibilitychange', onVisible)
+  syncTimer = setInterval(tick, 60000)
+})
+
+onBeforeUnmount(() => {
+  if (syncTimer) clearInterval(syncTimer)
+  document.removeEventListener('touchstart', onEdgeStart)
+  document.removeEventListener('touchmove', onEdgeMove)
+  document.removeEventListener('touchend', onEdgeEnd)
+  document.removeEventListener('visibilitychange', onVisible)
 })
 </script>
 
 <template>
   <div class="app">
-    <header>
-      <div class="brand">
-        <div class="brand-mark">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-          </svg>
+    <header class="app-header">
+      <div class="header-row">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>书籍管理库</h1>
+            <span class="brand-sub">{{ status || (syncing ? '正在同步…' : online ? '已连接后端' : '个人藏书 · 阅读管理') }}</span>
+          </div>
         </div>
-        <div class="brand-text">
-          <h1>书籍管理库</h1>
-          <span class="brand-sub">{{ status || '个人藏书 · 阅读管理' }}</span>
+        <div class="header-actions">
+          <button class="icon-btn" :class="{ 'is-active': searchOpen }" aria-label="搜索" title="搜索" @click="toggleSearch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+          </button>
+          <button class="icon-btn" :class="{ spin: syncing }" aria-label="同步" title="同步" @click="doSync(true)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 11a8 8 0 0 0-14.9-4M4 4v5h5" />
+              <path d="M4 13a8 8 0 0 0 14.9 4M20 20v-5h-5" />
+            </svg>
+          </button>
         </div>
       </div>
-      <div class="header-actions">
-        <button class="icon-btn" @click="doSync" aria-label="同步" title="同步">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M20 11a8 8 0 0 0-14.9-4M4 4v5h5" />
-            <path d="M4 13a8 8 0 0 0 14.9 4M20 20v-5h-5" />
-          </svg>
-        </button>
-        <button class="icon-btn" @click="showSettings = true" aria-label="设置" title="设置">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 8.91a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 8.91 4.6 1.65 1.65 0 0 0 9.91 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 8.91c.2.36.52.65.91.8H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51.91Z" />
-          </svg>
-        </button>
+
+      <div class="stat-strip">
+        <span class="conn" :class="{ on: online }"><i></i>{{ online ? '云端已连接' : '离线可用' }}</span>
+        <span class="strip-divider"></span>
+        <span class="strip-item">共 <b>{{ totalCount }}</b> 本</span>
+        <span class="strip-item">电子 <b>{{ ebookCount }}</b></span>
+        <span class="strip-item">实体 <b>{{ physicalCount }}</b></span>
+        <button v-if="pendingLeft" class="strip-link" @click="refresh">{{ pendingLeft }} 待同步</button>
+        <button v-else-if="!online" class="strip-link" @click="doSync(true)">重试连接</button>
+      </div>
+
+      <div v-if="searchOpen" class="search-bar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+        <input ref="searchInput" v-model="query" type="search" placeholder="搜索书名、作者、ISBN 或标签" enterkeyhint="search" />
+        <button v-if="query" class="search-clear" aria-label="清空" @click="query = ''">清空</button>
       </div>
     </header>
 
-    <div v-if="active !== 'summary'" class="action-bar">
+    <div v-if="isListTab" class="action-bar">
       <button class="action-primary" @click="openImport('scan')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 8V5a2 2 0 0 1 2-2h3" />
@@ -163,20 +410,73 @@ onMounted(async () => {
     </div>
     <div v-if="updateMsg" class="update-msg">{{ updateMsg }}</div>
 
-    <main class="content">
-      <div class="section-head">
-        <div>
-          <span class="eyebrow">{{ sectionEyebrow }}</span>
-          <h2>{{ currentTab.label }}</h2>
-        </div>
-        <span class="count-pill">{{ tabCount }} 本</span>
+    <main ref="scroller" class="content" :class="{ 'no-pad-top': active === 'me' }">
+      <div class="ptr" :class="{ ready: pullReady, loading: refreshing, pulling: pullHeight > 0 && !refreshing }" :style="{ height: pullHeight + 'px' }">
+        <span class="ptr-spinner"></span>
+        <span class="ptr-text">{{ refreshing ? '正在刷新…' : pullReady ? '松开刷新' : '下拉刷新' }}</span>
       </div>
-      <component :is="currentTab.comp" :books="activeBooks" @open="selected = $event" @import="openImport" />
+
+      <Me
+        v-if="active === 'me'"
+        :books="activeBooks"
+        :online="online"
+        :server-total="serverTotal"
+        :last-sync="lastSyncLocal"
+        :pending="pendingLeft"
+        @sync="doSync(true)"
+        @refresh="reload"
+        @upgraded="updateInfo = null"
+      />
+
+      <template v-else>
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">{{ sectionEyebrow }}</span>
+            <h2>{{ active === 'summary' ? '藏书汇总' : currentTab.label }}</h2>
+          </div>
+          <div class="head-tools">
+            <select v-if="isListTab && activeBooks.length > 1" v-model="sortMode" class="sort-select" aria-label="排序">
+              <option value="recent">最近</option>
+              <option value="title">书名</option>
+              <option value="author">作者</option>
+            </select>
+            <span class="count-pill">{{ tabCount }} 本</span>
+          </div>
+        </div>
+
+        <Ebooks
+          v-if="active === 'ebook'"
+          :books="filteredBooks"
+          :query="query"
+          @open="openBook"
+          @import="openImport"
+        />
+        <PhysicalBooks
+          v-else-if="active === 'physical'"
+          :books="filteredBooks"
+          :query="query"
+          @open="openBook"
+          @import="openImport"
+        />
+        <Summary
+          v-else
+          :books="activeBooks"
+          :server-total="serverTotal"
+          :online="online"
+          @open="openBook"
+        />
+      </template>
     </main>
 
-
     <nav>
-      <button v-for="tab in tabs" :key="tab.key" :class="{ active: active === tab.key }" @click="active = tab.key" :aria-label="tab.label" :title="tab.label">
+      <button
+        v-for="tab in tabs"
+        :key="tab.key"
+        :class="{ active: active === tab.key }"
+        :aria-label="tab.label"
+        :title="tab.label"
+        @click="active = tab.key"
+      >
         <span class="ico-wrap">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <path v-for="(d, i) in tab.icon" :key="i" :d="d" />
@@ -186,8 +486,12 @@ onMounted(async () => {
       </button>
     </nav>
 
-    <ImportSheet v-if="showImport" :mode="importMode" @close="showImport = false" @imported="reload(); showImport = false" />
-    <BookDetail v-if="selected" :book="selected" @close="selected = null; reload()" />
-    <Settings v-if="showSettings" @close="showSettings = false" />
+    <ImportSheet
+      v-if="showImport"
+      :mode="importMode"
+      @close="showImport = false"
+      @imported="reload(); showImport = false; refresh()"
+    />
+    <BookDetail v-if="selected" :book="selected" @close="selected = null; reload(); doSync(false)" />
   </div>
 </template>

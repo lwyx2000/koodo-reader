@@ -42,14 +42,31 @@ async function scan() {
   }
 }
 
-function savePhysical() {
+function manual() {
+  form.isbn = ''
+  message.value = ''
+  step.value = 'form'
+}
+
+async function savePhysical() {
   if (!form.title.trim()) return (message.value = '请填写书名')
   const now = new Date().toISOString()
-  saveBook({
-    id: newId(), type: 'physical', title: form.title.trim(), author: form.author,
-    publisher: form.publisher, isbn: form.isbn, year: form.year, pages: form.pages,
-    cover_url: form.cover_url, summary: form.summary, status: '', tags: [], note: '',
-    created_at: now, updated_at: now
+  await saveBook({
+    id: newId(),
+    type: 'physical',
+    title: form.title.trim(),
+    author: form.author,
+    publisher: form.publisher,
+    isbn: form.isbn,
+    year: form.year,
+    pages: form.pages,
+    cover_url: form.cover_url,
+    summary: form.summary,
+    status: '',
+    tags: [],
+    note: '',
+    created_at: now,
+    updated_at: now
   })
   emit('imported')
 }
@@ -123,6 +140,18 @@ onMounted(async () => {
           <span class="action-text">
             <b>导入电子书文件</b>
             <span>支持 epub / pdf / mobi 等格式，离线时先缓存</span>
+          </span>
+        </button>
+        <button class="action" :disabled="busy" @click="manual">
+          <span class="action-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+          </span>
+          <span class="action-text">
+            <b>手动录入</b>
+            <span>没有条码或查不到时，自己填写书目信息</span>
           </span>
         </button>
         <input ref="fileInput" type="file" hidden accept=".epub,.pdf,.mobi,.azw3,.azw,.txt,.fb2,.cbz,.cbr,.md,.docx,.html" @change="onFile" />

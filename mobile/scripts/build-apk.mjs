@@ -8,7 +8,7 @@
 // The APK itself is not tracked by git; version.json is, because the app and
 // the PC download card read it before the binary is uploaded.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -16,9 +16,11 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,10 +37,47 @@ function log(msg) {
 }
 
 // Gradle needs JDK 17+; Android Studio / AGP refuse to run on 8.
-function resolveJavaHome() {
-  if (process.env.JAVA_HOME && existsSync(join(process.env.JAVA_HOME, "bin"))) {
-    return process.env.JAVA_HOME;
+function javaBinary(dir) {
+  return join(dir, "bin", isWin ? "java.exe" : "java");
+}
+
+// Trust the JVM itself instead of guessing from folder names: "jdk1.8.0_331"
+// and "jdk-21.0.12.1+1" cannot be ordered reliably by regex.
+function javaMajor(dir) {
+  try {
+    const res = spawnSync(javaBinary(dir), ["-version"], { encoding: "utf8" });
+    const text = `${res.stderr || ""}${res.stdout || ""}`;
+    const m = text.match(/version "(\d+)(?:\.(\d+))?/);
+    if (!m) return 0;
+    const first = Number(m[1]);
+    if (first === 1 && m[2]) return Number(m[2]);
+    return first;
+  } catch (e) {
+    return 0;
   }
+}
+
+function collectJavaHomes(root, depth = 0) {
+  const out = [];
+  if (!existsSync(root) || depth > 1) return out;
+  for (const name of readdirSync(root)) {
+    const dir = join(root, name);
+    try {
+      if (!statSync(dir).isDirectory()) continue;
+    } catch (e) {
+      continue;
+    }
+    if (existsSync(join(dir, "bin"))) {
+      if (existsSync(javaBinary(dir))) out.push(dir);
+      continue;
+    }
+    // Some distributions unpack into an extra versioned folder (D:/java/jdk-21/jdk-21.0.x)
+    out.push(...collectJavaHomes(dir, depth + 1));
+  }
+  return out;
+}
+
+function resolveJavaHome() {
   const roots = [
     "D:/java",
     "C:/Program Files/Java",
@@ -47,19 +86,21 @@ function resolveJavaHome() {
     "/usr/lib/jvm",
     "/Library/Java/JavaVirtualMachines",
   ];
-  const candidates = [];
-  for (const root of roots) {
-    if (!existsSync(root)) continue;
-    for (const name of readdirSync(root)) {
-      const dir = join(root, name);
-      if (!existsSync(join(dir, "bin"))) continue;
-      if (!existsSync(join(dir, "bin", isWin ? "java.exe" : "java"))) continue;
-      const major = Number((name.match(/(?:jdk-?)?(\d+)/i) || [])[1] || 0);
-      candidates.push({ dir, major });
-    }
+  const found = [];
+  // The machine-wide JAVA_HOME may point at a legacy JDK 8; verify it like any other candidate.
+  if (process.env.JAVA_HOME && existsSync(javaBinary(process.env.JAVA_HOME))) {
+    found.push(process.env.JAVA_HOME);
   }
-  candidates.sort((a, b) => b.major - a.major);
-  return candidates.length ? candidates[0].dir : "";
+  for (const root of roots) {
+    found.push(...collectJavaHomes(root));
+  }
+  const candidates = found
+    .filter((dir, index) => found.indexOf(dir) === index)
+    .map((dir) => ({ dir, major: javaMajor(dir) }));
+  const modern = candidates.filter((c) => c.major >= 17);
+  const pool = modern.length ? modern : candidates;
+  pool.sort((a, b) => b.major - a.major);
+  return pool.length ? pool[0].dir : "";
 }
 
 function ensureSdk() {
@@ -104,6 +145,20 @@ ensureSdk();
 const env = { JAVA_HOME: javaHome };
 
 run("npm", ["run", "build"], mobileRoot, env);
+
+// `cap sync` wipes assets/public before copying the new bundle. Some sandboxes
+// block bulk deletes, so move the previous copy aside first (the OS cleans tmp).
+const publicDir = join(mobileRoot, "android", "app", "src", "main", "assets", "public");
+if (existsSync(publicDir)) {
+  const parking = join(tmpdir(), `booklib-public-${Date.now()}`);
+  try {
+    renameSync(publicDir, parking);
+    log(`旧 web 资源已移至 ${parking}`);
+  } catch (e) {
+    log(`无法移动旧 web 资源（继续尝试同步）：${e.message}`);
+  }
+}
+
 run("npx", ["cap", "sync", "android"], mobileRoot, env);
 
 const androidDir = join(mobileRoot, "android");

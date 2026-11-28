@@ -1,28 +1,73 @@
 import { api } from './api'
-import { allBooks, getMeta, setMeta, pendingChanges, clearChange, saveBook, pendingUploads, clearUpload } from './db'
+import {
+  allBooks,
+  getMeta,
+  setMeta,
+  pendingChanges,
+  clearChange,
+  saveBook,
+  pendingUploads,
+  clearUpload
+} from './db'
 
+/** 后端是否可达（5s 超时，不抛错） */
+export async function ping() {
+  try {
+    await api.health()
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+/**
+ * 双向同步：
+ * 1) 先补传离线缓存的电子书文件
+ * 2) 推送本机变更，只清除服务端确认 applied 的队列项（避免本地修改被静默丢弃）
+ * 3) 拉取远端变更，本地有未推送修改或更新的记录时不覆盖
+ */
 export async function syncNow() {
-  const uploads = await pendingUploads()
-  for (const item of uploads) {
+  const summary = { uploaded: 0, pushed: 0, pulled: 0, pending: 0, serverTime: '' }
+
+  for (const item of await pendingUploads()) {
     try {
       await api.upload(item.filename, item.blob)
       await clearUpload(item.filename)
-      if (item.book) await saveBook({ ...item.book, pendingUpload: false })
+      if (item.book) await saveBook({ ...item.book, pendingUpload: false }, false)
+      summary.uploaded++
     } catch (e) {
       console.warn('upload pending, retry later', item.filename, e)
     }
   }
+
   const changes = await pendingChanges()
   const since = await getMeta('lastSync', '')
-  const result = await api.sync(changes, since)
-  for (const book of result.books || []) {
-    await saveBook(book, false)
-  }
+  const res = await api.sync(changes, since)
+
+  const applied = new Set(res.applied || [])
   for (const change of changes) {
-    await clearChange(change.key)
+    if (applied.has(change.key)) {
+      await clearChange(change.key)
+      summary.pushed++
+    }
   }
-  await setMeta('lastSync', result.serverTime)
-  return result
+
+  const local = new Map((await allBooks()).map((b) => [b.id, b]))
+  const pendingIds = new Set(changes.map((c) => c.key))
+  for (const book of res.books || []) {
+    const mine = local.get(book.id)
+    if (pendingIds.has(book.id)) continue
+    if (mine && (mine.updated_at || '') > (book.updated_at || '')) continue
+    await saveBook(book, false)
+    summary.pulled++
+  }
+
+  const serverTime = res.serverTime || new Date().toISOString()
+  await setMeta('lastSync', serverTime)
+  await setMeta('lastSyncLocal', new Date().toISOString())
+  summary.serverTime = serverTime
+  summary.pending = (await pendingChanges()).length
+  return summary
 }
 
 export async function bootstrap() {
