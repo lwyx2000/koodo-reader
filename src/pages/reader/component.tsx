@@ -12,6 +12,11 @@ import "./index.css";
 import Book from "../../models/Book";
 import DatabaseService from "../../utils/storage/databaseService";
 import BookUtil from "../../utils/file/bookUtil";
+import {
+  applyReaderTheme,
+  getReaderTheme,
+  setReaderTheme,
+} from "../../utils/reader/readerTheme";
 
 let lock = false; //prevent from clicking too fasts
 let throttleTime =
@@ -39,9 +44,11 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
       isPreventTrigger:
         ConfigService.getReaderConfig("isPreventTrigger") === "yes",
       isShowScale: false,
+      readerTheme: getReaderTheme(),
     };
   }
   componentDidMount() {
+    applyReaderTheme(this.state.readerTheme);
     if (ConfigService.getReaderConfig("isMergeWord") === "yes") {
       document
         .querySelector("body")
@@ -145,7 +152,7 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
       let readerMode =
         book.format === "PDF" || book.format.startsWith("CB")
           ? ConfigService.getReaderConfig("pdfReaderMode") || "scroll"
-          : ConfigService.getReaderConfig("readerMode") || "double";
+          : ConfigService.getReaderConfig("readerMode") || "single";
       this.props.handleReaderMode(readerMode);
       this.props.handleReadingBook(book);
     });
@@ -239,6 +246,41 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
           </svg>
           <span>书库</span>
         </a>
+        {/* 护眼 / 夜间切换：图标显示的是点击后会进入的模式 */}
+        <button
+          className="sj-reader-theme"
+          title={
+            this.state.readerTheme === "night"
+              ? "切换到护眼模式"
+              : "切换到夜间模式"
+          }
+          onClick={() => {
+            const next = this.state.readerTheme === "night" ? "eye" : "night";
+            this.setState({ readerTheme: next });
+            setReaderTheme(next);
+          }}
+        >
+          {this.state.readerTheme === "night" ? (
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="1.7" />
+              <path
+                d="M12 2.8v2.2M12 19v2.2M2.8 12h2.2M19 12h2.2M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              />
+            </svg>
+          ) : (
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M20.5 14.3A8.6 8.6 0 0 1 9.7 3.5 8.6 8.6 0 1 0 20.5 14.3Z"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
+        </button>
         {ConfigService.getReaderConfig("isHidePageButton") !== "yes" && (
           <>
             <div

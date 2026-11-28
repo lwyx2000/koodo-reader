@@ -100,7 +100,7 @@ class SettingPanel extends React.Component<
             }}
           />
 
-          {this.props.readerMode && this.props.readerMode !== "double" ? (
+          {this.props.readerMode ? (
             <SliderList
               {...{
                 maxValue: 3,

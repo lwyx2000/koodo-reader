@@ -47,16 +47,6 @@ class ModeControl extends React.Component<ModeControlProps, ModeControlState> {
           <div
             className="double-mode-container"
             onClick={() => {
-              this.handleChangeMode("double");
-            }}
-            style={this.props.readerMode === "double" ? {} : { opacity: 0.4 }}
-          >
-            <span className="icon-two-page two-page-icon"></span>
-          </div>
-
-          <div
-            className="double-mode-container"
-            onClick={() => {
               this.handleChangeMode("scroll");
             }}
             style={this.props.readerMode === "scroll" ? {} : { opacity: 0.4 }}

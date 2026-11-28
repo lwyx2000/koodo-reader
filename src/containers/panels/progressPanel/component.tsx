@@ -78,7 +78,7 @@ class ProgressPanel extends React.Component<
       this.props.currentBook.format === "PDF" ||
       this.props.currentBook.format.startsWith("CB")
         ? ConfigService.getReaderConfig("pdfReaderMode") || "scroll"
-        : ConfigService.getReaderConfig("readerMode") || "double";
+        : ConfigService.getReaderConfig("readerMode") || "single";
     return (
       <div className="progress-panel">
         <p className="progress-text" style={{ marginTop: 10 }}>

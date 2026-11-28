@@ -3,8 +3,13 @@ import "./background.css";
 import { BackgroundProps, BackgroundState } from "./interface";
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
 import { getPageWidth } from "../../utils/common";
+
+/**
+ * 阅读页底板：一块纯色面板。
+ * 原来的书脊描边与纸张渐变全部去掉，
+ * 位置与宽度仍跟随 getPageWidth，保证和 iframe 正文对齐。
+ */
 class Background extends React.Component<BackgroundProps, BackgroundState> {
-  isFirst: Boolean;
   constructor(props: any) {
     super(props);
     this.state = {
@@ -14,7 +19,6 @@ class Background extends React.Component<BackgroundProps, BackgroundState> {
       pageOffset: "",
       pageWidth: "",
     };
-    this.isFirst = true;
   }
   componentDidMount() {
     this.setState(
@@ -29,104 +33,13 @@ class Background extends React.Component<BackgroundProps, BackgroundState> {
 
   render() {
     return (
-      <>
-        <div
-          className="background-box2"
-          style={
-            this.state.isSingle
-              ? {
-                  left: this.state.pageOffset,
-                  marginLeft: -50,
-                  width: `calc(${this.state.pageWidth} + 98px)`,
-                  boxShadow: "0 0 0px rgba(191, 191, 191, 1)",
-                }
-              : { left: this.props.isNavLocked ? 305 : 5 }
-          }
-        ></div>
-
-        <div
-          className="background-box3"
-          style={
-            this.state.isSingle
-              ? {
-                  marginLeft: -50,
-                  left: this.state.pageOffset,
-                  width: `calc(${this.state.pageWidth} + 100px)`,
-                }
-              : { left: this.props.isNavLocked ? 307 : 7 }
-          }
-        >
-          {(!ConfigService.getReaderConfig("backgroundColor") &&
-            (ConfigService.getReaderConfig("appSkin") === "night" ||
-              (ConfigService.getReaderConfig("appSkin") === "system" &&
-                ConfigService.getReaderConfig("isOSNight") === "yes"))) ||
-          ConfigService.getReaderConfig("backgroundColor") ===
-            "rgba(44,47,49,1)" ? (
-            <div
-              className="spine-shadow-left"
-              style={
-                this.state.isSingle
-                  ? { display: "none", opacity: 0.5 }
-                  : { opacity: 0.5 }
-              }
-            ></div>
-          ) : (
-            <div
-              className="spine-shadow-left"
-              style={this.state.isSingle ? { display: "none" } : {}}
-            ></div>
-          )}
-          <div
-            className="book-spine"
-            style={this.state.isSingle ? { display: "none" } : {}}
-          ></div>
-          {(!ConfigService.getReaderConfig("backgroundColor") &&
-            (ConfigService.getReaderConfig("appSkin") === "night" ||
-              (ConfigService.getReaderConfig("appSkin") === "system" &&
-                ConfigService.getReaderConfig("isOSNight") === "yes"))) ||
-          ConfigService.getReaderConfig("backgroundColor") ===
-            "rgba(44,47,49,1)" ? (
-            <div
-              className="spine-shadow-right"
-              style={
-                this.state.isSingle
-                  ? {
-                      position: "relative",
-                      right: 0,
-                      opacity: 0.5,
-                    }
-                  : { opacity: 0.5 }
-              }
-            ></div>
-          ) : (
-            <div
-              className="spine-shadow-right"
-              style={
-                this.state.isSingle
-                  ? {
-                      position: "relative",
-                      right: 0,
-                    }
-                  : {}
-              }
-            ></div>
-          )}
-        </div>
-
-        <div
-          className="background-box1"
-          style={
-            this.state.isSingle
-              ? {
-                  marginLeft: -50,
-                  left: this.state.pageOffset,
-                  width: `calc(${this.state.pageWidth} + 102px)`,
-                  boxShadow: "0 0 0px rgba(191, 191, 191, 1)",
-                }
-              : { left: this.props.isNavLocked ? 309 : 9 }
-          }
-        ></div>
-      </>
+      <div
+        className="sj-reader-page"
+        style={{
+          left: this.state.pageOffset,
+          width: `calc(${this.state.pageWidth} + 96px)`,
+        }}
+      />
     );
   }
 }

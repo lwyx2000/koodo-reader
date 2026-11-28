@@ -6,6 +6,7 @@ import PopupMenu from "../../components/popups/popupMenu";
 import Background from "../../components/background";
 import toast from "react-hot-toast";
 import StyleUtil from "../../utils/reader/styleUtil";
+import { applyReaderTheme } from "../../utils/reader/readerTheme";
 import "./index.css";
 import { HtmlMouseEvent } from "../../utils/reader/mouseEvent";
 import ImageViewer from "../../components/imageViewer";
@@ -223,6 +224,8 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
 
     rendition.on("rendered", async () => {
       this.handleLocation();
+      // iframe 可能在翻页/重建后被替换，主题样式需要重新注入
+      applyReaderTheme();
       let bookLocation: {
         text: string;
         count: string;

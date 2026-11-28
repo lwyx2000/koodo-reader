@@ -31,4 +31,5 @@ export interface ReaderState {
   scale: string;
   isShowScale: boolean;
   time: number;
+  readerTheme: "eye" | "night";
 }

@@ -527,3 +527,58 @@ html.skin-night .sj-reader-back {
   border-color: rgba(246, 241, 230, 0.16);
   color: #e6c9a8;
 }
+
+/* ---------- 阅读页配色：护眼 / 夜间 ----------
+   正文在 iframe 里，由 readerTheme.ts 单独注入；这里管外层的 .viewer 与控件。 */
+body[data-sj-theme="eye"] .viewer {
+  background-color: #e9f0e7 !important;
+}
+
+body[data-sj-theme="night"] .viewer {
+  background-color: #1c1f22 !important;
+}
+
+/* pageWidget 另有一层全屏白底，不覆盖的话页面两侧会露出白色 */
+body[data-sj-theme="eye"] .viewer .background {
+  background-color: #e9f0e7 !important;
+}
+
+body[data-sj-theme="night"] .viewer .background {
+  background-color: #1c1f22 !important;
+}
+
+.sj-reader-theme {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(157, 83, 39, 0.18);
+  background: rgba(253, 250, 243, 0.86);
+  color: var(--dr-accent);
+  cursor: pointer;
+  opacity: 0.5;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: opacity 0.18s var(--dr-ease), transform 0.18s var(--dr-ease),
+    box-shadow 0.18s var(--dr-ease);
+}
+
+.sj-reader-theme:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(58, 44, 26, 0.16);
+}
+
+body[data-sj-theme="night"] .sj-reader-back,
+body[data-sj-theme="night"] .sj-reader-theme {
+  background: rgba(30, 27, 23, 0.82);
+  border-color: rgba(246, 241, 230, 0.16);
+  color: #e6c9a8;
+}
