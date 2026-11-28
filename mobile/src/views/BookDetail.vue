@@ -11,6 +11,14 @@ const form = reactive({
   tagText: (props.book.tags || []).join('、')
 })
 
+function formatSize(bytes) {
+  const n = Number(bytes || 0)
+  if (!n) return '未知大小'
+  if (n >= 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB'
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB'
+  return Math.max(1, Math.round(n / 1024)) + ' KB'
+}
+
 function save() {
   const tags = form.tagText.split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
   saveBook({ ...form, tags })
@@ -26,38 +34,69 @@ function remove() {
 
 <template>
   <div class="detail">
-    <div class="row" style="justify-content: space-between">
-      <button class="btn sm" @click="emit('close')">返回</button>
-      <b>{{ form.type === 'ebook' ? '电子书详情' : '实体书详情' }}</b>
-      <button class="btn sm danger" @click="remove">删除</button>
+    <div class="detail-header">
+      <button class="icon-btn" @click="emit('close')" aria-label="返回" title="返回">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+      </button>
+      <b class="detail-title">{{ form.type === 'ebook' ? '电子书详情' : '实体书详情' }}</b>
+      <button class="icon-btn" @click="remove" aria-label="删除" title="删除" style="color: var(--danger)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18" />
+          <path d="M8 6V4h8v2" />
+          <path d="M19 6l-1 14H6L5 6" />
+          <path d="M10 11v6M14 11v6" />
+        </svg>
+      </button>
     </div>
 
-    <div style="text-align: center; margin: 14px 0">
-      <img v-if="form.cover_url" :src="api.coverUrl(form.cover_url)" alt="" />
+    <div class="detail-body">
+      <img v-if="form.cover_url" class="detail-cover" :src="api.coverUrl(form.cover_url)" alt="" />
+
+      <div class="settings-card">
+        <div class="type-row">
+          <span class="type-chip">{{ form.type === 'ebook' ? '电子书' : '实体书' }}</span>
+          <span class="muted">{{ form.type === 'ebook' ? '电子文件，可下载到本机' : '纸质藏书，记录 ISBN 与书目信息' }}</span>
+        </div>
+
+        <label>书名</label>
+        <input v-model="form.title" />
+        <label>作者</label>
+        <input v-model="form.author" />
+        <label>出版社</label>
+        <input v-model="form.publisher" />
+
+        <template v-if="form.type === 'physical'">
+          <label>ISBN</label>
+          <input v-model="form.isbn" />
+          <div class="row">
+            <div style="flex: 1"><label>出版年</label><input v-model.number="form.year" type="number" /></div>
+            <div style="flex: 1"><label>页数</label><input v-model.number="form.pages" type="number" /></div>
+          </div>
+        </template>
+
+        <template v-else>
+          <label>电子书文件</label>
+          <div class="file-info">
+            <span class="file-name">{{ form.filename || '未关联文件' }}</span>
+            <span class="muted">{{ formatSize(form.filesize) }}</span>
+          </div>
+        </template>
+
+        <label>阅读状态</label>
+        <select v-model="form.status">
+          <option value="">未标记</option><option>想读</option><option>在读</option><option>已读</option>
+        </select>
+        <label>标签（用顿号或逗号分隔）</label>
+        <input v-model="form.tagText" />
+        <label>备注</label>
+        <textarea v-model="form.note" rows="4"></textarea>
+      </div>
+
     </div>
 
-    <label>书名</label>
-    <input v-model="form.title" />
-    <label>作者</label>
-    <input v-model="form.author" />
-    <label>出版社</label>
-    <input v-model="form.publisher" />
-    <label>ISBN</label>
-    <input v-model="form.isbn" />
-    <div class="row">
-      <div style="flex: 1"><label>出版年</label><input v-model.number="form.year" type="number" /></div>
-      <div style="flex: 1"><label>页数</label><input v-model.number="form.pages" type="number" /></div>
-    </div>
-    <label>阅读状态</label>
-    <select v-model="form.status">
-      <option value="">未标记</option><option>想读</option><option>在读</option><option>已读</option>
-    </select>
-    <label>标签（用顿号或逗号分隔）</label>
-    <input v-model="form.tagText" />
-    <label>备注</label>
-    <textarea v-model="form.note" rows="4"></textarea>
-
-    <div class="row" style="margin-top: 16px">
+    <div class="detail-footer">
       <button class="btn primary" @click="save">保存</button>
       <a v-if="form.type === 'ebook' && form.filename" class="btn" :href="api.downloadUrl(form.filename)" download>下载电子书</a>
     </div>

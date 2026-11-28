@@ -1,9 +1,10 @@
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, onMounted, nextTick } from 'vue'
 import { scanIsbn } from '../scanner'
 import { api } from '../api'
 import { newId, saveBook, queueUpload } from '../db'
 
+const props = defineProps({ mode: { type: String, default: 'menu' } })
 const emit = defineEmits(['close', 'imported'])
 const busy = ref(false)
 const step = ref('menu')
@@ -73,27 +74,59 @@ async function onFile(event) {
   }
   emit('imported')
 }
+
+onMounted(async () => {
+  if (props.mode === 'scan') scan()
+  if (props.mode === 'file') {
+    await nextTick()
+    if (fileInput.value) fileInput.value.click()
+  }
+})
 </script>
 
 <template>
   <div class="sheet-mask" @click.self="emit('close')">
     <div class="sheet">
-      <div class="row" style="justify-content: space-between">
+      <div class="sheet-handle"></div>
+      <div class="row" style="justify-content: space-between; align-items: center">
         <h2>{{ step === 'menu' ? '导入图书' : '扫码结果' }}</h2>
-        <button class="btn sm" @click="emit('close')">关闭</button>
+        <button class="icon-btn" @click="emit('close')" aria-label="关闭" title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
       </div>
 
       <template v-if="step === 'menu'">
-        <button class="action" :disabled="busy" @click="scan">
-          <span style="font-size: 24px">📷</span>
-          <span><b>扫码导入实体书</b><span>支持 ISBN 条码与二维码，自动查询图书信息</span></span>
+        <button class="action action-scan" :disabled="busy" @click="scan">
+          <span class="action-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 8V5a2 2 0 0 1 2-2h3" />
+              <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+              <path d="M21 16v3a2 2 0 0 1-2 2h-3" />
+              <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+              <path d="M8 9v6M11 9v6M14 9v6M16.5 9v6" />
+            </svg>
+          </span>
+          <span class="action-text">
+            <b>扫码导入实体书</b>
+            <span>扫描 ISBN 条码，自动带出书名、作者与封面</span>
+          </span>
         </button>
         <button class="action" :disabled="busy" @click="fileInput.click()">
-          <span style="font-size: 24px">📄</span>
-          <span><b>直接导入电子书</b><span>选择 epub / pdf / mobi 等文件，离线时先缓存</span></span>
+          <span class="action-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <path d="M14 2v6h6" />
+            </svg>
+          </span>
+          <span class="action-text">
+            <b>导入电子书文件</b>
+            <span>支持 epub / pdf / mobi 等格式，离线时先缓存</span>
+          </span>
         </button>
         <input ref="fileInput" type="file" hidden accept=".epub,.pdf,.mobi,.azw3,.azw,.txt,.fb2,.cbz,.cbr,.md,.docx,.html" @change="onFile" />
-        <p class="muted">{{ message }}</p>
+        <p class="muted" style="margin: 12px 2px 0">{{ message }}</p>
       </template>
 
       <template v-else>
@@ -106,9 +139,9 @@ async function onFile(event) {
           <div style="flex: 1"><label>页数</label><input v-model.number="form.pages" type="number" /></div>
         </div>
         <label>ISBN</label><input v-model="form.isbn" />
-        <div class="row" style="margin-top: 14px">
-          <button class="btn primary" @click="savePhysical">保存为实体书</button>
-          <button class="btn" @click="step = 'menu'">重新选择</button>
+        <div class="row" style="margin-top: 16px">
+          <button class="btn primary" style="flex: 1" :disabled="busy" @click="savePhysical">保存为实体书</button>
+          <button class="btn" :disabled="busy" @click="step = 'menu'; message = ''">重新扫码</button>
         </div>
       </template>
     </div>

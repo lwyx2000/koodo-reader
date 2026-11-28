@@ -80,9 +80,12 @@ const maxMonth = computed(() => Math.max(1, ...(stats.value.monthly || []).map((
 
 <template>
   <div>
-    <div class="row" style="justify-content: space-between; margin-bottom: 10px">
-      <b>统计概览</b>
-      <span class="muted">{{ source }}</span>
+    <div class="summary-hero">
+      <div>
+        <span class="eyebrow">藏书总览</span>
+        <div class="summary-total">{{ stats.total }}<small>本</small></div>
+      </div>
+      <span class="count-pill">{{ source }}</span>
     </div>
 
     <div class="stat-grid">

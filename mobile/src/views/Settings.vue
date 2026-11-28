@@ -48,21 +48,30 @@ async function update() {
 
 <template>
   <div class="detail">
-    <div class="row" style="justify-content: space-between">
-      <button class="btn sm" @click="emit('close')">返回</button>
-      <b>设置</b>
-      <span></span>
+    <div class="detail-header">
+      <button class="icon-btn" @click="emit('close')" aria-label="返回" title="返回">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+      </button>
+      <b class="detail-title">设置</b>
+      <span style="width: 38px"></span>
     </div>
-    <p class="muted">当前版本 v{{ APP_VERSION }}（versionCode {{ APP_VERSION_CODE }}）</p>
-    <label>局域网网关地址</label>
-    <input v-model="base" placeholder="http://192.168.3.53:8102" />
-    <p class="muted">APK 可离线使用，数据先本机缓存；回到局域网后点顶部「同步」上传。</p>
-    <div class="row">
-      <button class="btn" @click="test">测试连接</button>
-      <button class="btn" @click="check">检查更新</button>
-      <button v-if="updateInfo" class="btn primary" :disabled="updating" @click="update">{{ updating ? '下载中…' : '立即更新' }}</button>
-      <button class="btn primary" @click="save">保存</button>
+
+    <div class="detail-body">
+      <div class="settings-card">
+        <p class="muted" style="margin-top: 0">当前版本 v{{ APP_VERSION }}（versionCode {{ APP_VERSION_CODE }}）</p>
+        <label>局域网网关地址</label>
+        <input v-model="base" placeholder="http://192.168.3.53:8102" />
+        <p class="muted">APK 可离线使用，数据先本机缓存；回到局域网后点顶部同步按钮上传。</p>
+        <div class="row" style="flex-wrap: wrap; margin-top: 14px">
+          <button class="btn" @click="test">测试连接</button>
+          <button class="btn" @click="check">检查更新</button>
+          <button v-if="updateInfo" class="btn primary" :disabled="updating" @click="update">{{ updating ? '下载中…' : '立即更新' }}</button>
+          <button class="btn primary" @click="save">保存</button>
+        </div>
+        <p v-if="result" class="notice" style="margin: 14px 0 0">{{ result }}</p>
+      </div>
     </div>
-    <p>{{ result }}</p>
   </div>
 </template>
