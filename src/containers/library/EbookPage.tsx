@@ -2,12 +2,11 @@ import React, { useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import PageShell from "./PageShell";
 import BookDialog from "./BookDialog";
+import BookDetail from "./BookDetail";
 import { useServerBooks, matches, coverLetter } from "./hooks";
 import type { ServerBook } from "../../services/libraryApi";
 import {
   bookCoverUrl,
-  bookFileUrl,
-  deleteBook,
   formatSize,
   uploadEbook,
 } from "../../services/libraryApi";
@@ -27,6 +26,7 @@ export default function EbookPage() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("recent");
   const [editing, setEditing] = useState<ServerBook | null>(null);
+  const [detail, setDetail] = useState<ServerBook | null>(null);
   const [adding, setAdding] = useState(false);
   const [uploading, setUploading] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -64,17 +64,6 @@ export default function EbookPage() {
     if (ok) toast.success(`已导入 ${ok} 本电子书`);
     if (fileRef.current) fileRef.current.value = "";
     reload(true);
-  };
-
-  const handleDelete = async (book: ServerBook) => {
-    if (!window.confirm(`确定要从书库移除《${book.title}》吗？`)) return;
-    try {
-      await deleteBook(book.id);
-      toast.success("已移除");
-      reload(true);
-    } catch (e) {
-      toast.error("删除失败");
-    }
   };
 
   const handleRead = (book: ServerBook) => {
@@ -221,6 +210,7 @@ export default function EbookPage() {
             <div
               key={book.id}
               className="sj-card"
+              onClick={() => setDetail(book)}
               onDoubleClick={() => handleRead(book)}
             >
               <div className="sj-cover">
@@ -244,35 +234,9 @@ export default function EbookPage() {
                   >
                     阅读
                   </button>
-                  <button
-                    className="sj-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (book.filename) {
-                        window.open(bookFileUrl(book), "_blank");
-                      } else {
-                        toast.error("这本书没有文件");
-                      }
-                    }}
-                  >
-                    下载
-                  </button>
-                  <button
-                    className="sj-btn danger"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDelete(book);
-                    }}
-                  >
-                    移除
-                  </button>
                 </div>
               </div>
-              <div
-                className="sj-card-title"
-                title={book.title}
-                onClick={() => setEditing(book)}
-              >
+              <div className="sj-card-title" title={book.title}>
                 {book.title}
               </div>
               <div className="sj-card-meta">
@@ -288,6 +252,21 @@ export default function EbookPage() {
         </div>
       )}
 
+      {detail && (
+        <BookDetail
+          book={detail}
+          onClose={() => setDetail(null)}
+          onChanged={() => reload(true)}
+          onEdit={(b) => {
+            setDetail(null);
+            setEditing(b);
+          }}
+          onRead={(b) => {
+            setDetail(null);
+            handleRead(b);
+          }}
+        />
+      )}
       {editing && (
         <BookDialog
           type="ebook"

@@ -128,6 +128,23 @@ export function lookupIsbn(isbn: string) {
   );
 }
 
+export interface EnrichResult {
+  id: string;
+  /** 本次实际补上的字段 */
+  updated?: Partial<ServerBook>;
+  cover_url?: string | null;
+  book?: ServerBook;
+  error?: string;
+  message?: string;
+}
+
+/** 用电子书文件自带的元数据与封面补全书目（服务端解析 EPUB） */
+export function enrichBook(id: string) {
+  return request<EnrichResult>(`/books/${encodeURIComponent(id)}/enrich`, {
+    method: "POST",
+  });
+}
+
 export function health() {
   return request<{ ok?: boolean; status?: string; time?: string; books?: number }>(
     "/health"

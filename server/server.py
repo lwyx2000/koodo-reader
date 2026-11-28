@@ -8,6 +8,7 @@ import html
 import json
 import mimetypes
 import os
+import posixpath
 import re
 import sqlite3
 import threading
@@ -15,9 +16,11 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from string import Template
+from xml.etree import ElementTree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -445,6 +448,174 @@ def safe_path(filename):
     return os.path.join(DATA_DIR, name)
 
 
+# ---- EPUB 元数据与封面提取 -------------------------------------------------
+# 只读文件本身，不联网。OPF 的命名空间各家写法不一，统一按 localname 匹配。
+
+ENRICH_FIELDS = ("title", "author", "publisher", "isbn", "year")
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def extract_epub_meta(fp):
+    """返回 (元数据 dict, 封面字节, 封面扩展名)，解析失败抛 ValueError。"""
+    with zipfile.ZipFile(fp) as z:
+        try:
+            container = ElementTree.fromstring(z.read("META-INF/container.xml"))
+        except (KeyError, ElementTree.ParseError):
+            raise ValueError("不是有效的 EPUB：缺少 META-INF/container.xml")
+
+        opf_path = None
+        for el in container.iter():
+            if _local(el.tag) == "rootfile" and el.get("full-path"):
+                opf_path = el.get("full-path")
+                break
+        if not opf_path:
+            raise ValueError("EPUB 缺少 OPF 路径")
+
+        opf = ElementTree.fromstring(z.read(opf_path))
+        base = os.path.dirname(opf_path)
+
+        dc = {}
+        for el in opf.iter():
+            name = _local(el.tag).lower()
+            if name in ("title", "creator", "publisher", "date", "identifier") and name not in dc:
+                text = re.sub(r"\s+", " ", el.text or "").strip()
+                if text:
+                    dc[name] = text
+
+        result = {
+            "title": dc.get("title"),
+            "author": dc.get("creator"),
+            "publisher": dc.get("publisher"),
+            "isbn": None,
+            "year": None,
+        }
+        digits = re.sub(r"[^0-9Xx]", "", dc.get("identifier") or "")
+        if len(digits) in (10, 13):
+            result["isbn"] = digits.upper()
+        year = re.search(r"(?:19|20)\d{2}", dc.get("date") or "")
+        if year:
+            result["year"] = int(year.group(0))
+
+        # 封面：优先 properties="cover-image"，其次 <meta name="cover" content="id">
+        items = {}
+        cover_href = None
+        for el in opf.iter():
+            if _local(el.tag) != "item":
+                continue
+            items[el.get("id")] = el
+            if not cover_href and "cover-image" in (el.get("properties") or ""):
+                cover_href = el.get("href")
+        if not cover_href:
+            cover_id = None
+            for el in opf.iter():
+                if _local(el.tag) == "meta" and (el.get("name") or "").lower() == "cover":
+                    cover_id = el.get("content")
+                    break
+            if cover_id and cover_id in items:
+                cover_href = items[cover_id].get("href")
+
+        cover_bytes = None
+        cover_ext = None
+        if cover_href:
+            # zip 内部路径永远是 POSIX 风格，不能用 os.path.join（Windows 会给反斜杠）
+            target = posixpath.normpath(
+                posixpath.join(base.replace("\\", "/"), urllib.parse.unquote(cover_href))
+            )
+            try:
+                cover_bytes = z.read(target)
+                ext = os.path.splitext(target)[1].lower().lstrip(".")
+                cover_ext = ext if ext in ("jpg", "jpeg", "png", "webp", "gif") else "jpg"
+            except KeyError:
+                cover_bytes = None
+        return result, cover_bytes, cover_ext
+
+
+def enrich_book(book_id):
+    """用电子书文件自带的元数据补全书目，并把内嵌封面存到 COVER_DIR。
+
+    只在字段为空时填充，不覆盖手工填写的内容。
+    """
+    with DB_LOCK:
+        row = db.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+    if not row or row["deleted"]:
+        return {"error": "book not found", "id": book_id}
+
+    book = row_to_book(row)
+    filename = book.get("filename")
+    if not filename:
+        return {"error": "这本书没有关联文件，无法读取封面与信息", "id": book_id}
+
+    fp = safe_path(filename)
+    if not fp or not os.path.isfile(fp):
+        return {"error": "文件不存在：%s" % filename, "id": book_id}
+
+    ext = os.path.splitext(filename)[1].lower()
+    if ext != ".epub":
+        return {
+            "error": "目前只能从 EPUB 提取，%s 格式请手工填写" % (ext.lstrip(".").upper() or "该"),
+            "id": book_id,
+        }
+
+    try:
+        parsed, cover_bytes, cover_ext = extract_epub_meta(fp)
+    except Exception as e:
+        return {"error": "解析失败：%s" % e, "id": book_id}
+
+    changes = {}
+    updated = {}
+    stem = os.path.splitext(filename)[0]
+    for key in ENRICH_FIELDS:
+        value = parsed.get(key)
+        if not value:
+            continue
+        current = book.get(key)
+        current_text = str(current).strip() if current not in (None, "") else ""
+        # 标题如果只是从文件名抄来的占位符（如 1752564509550），允许换成文件里的真书名
+        placeholder_title = key == "title" and current_text == stem
+        if current_text and not placeholder_title:
+            continue  # 已有内容，不覆盖
+        changes[key] = value
+        updated[key] = value
+
+    cover_url = book.get("cover_url")
+    if cover_bytes:
+        name = "%s.%s" % (re.sub(r"[^A-Za-z0-9_.-]", "_", book_id), cover_ext or "jpg")
+        with open(os.path.join(COVER_DIR, name), "wb") as f:
+            f.write(cover_bytes)
+        cover_url = "/api/covers/" + name
+        if cover_url != book.get("cover_url"):
+            changes["cover_url"] = cover_url
+            updated["cover_url"] = cover_url
+
+    if not changes:
+        return {
+            "id": book_id,
+            "updated": {},
+            "cover_url": cover_url,
+            "book": book,
+            "message": "文件里的信息与现有记录一致，没有需要补的字段",
+        }
+
+    ts = now_iso()
+    changes["updated_at"] = ts
+    with DB_LOCK:
+        sets = ",".join(k + "=?" for k in changes)
+        db.execute("UPDATE books SET " + sets + " WHERE id=?", list(changes.values()) + [book_id])
+        db.commit()
+        row = db.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+
+    return {
+        "id": book_id,
+        "updated": updated,
+        "cover_url": cover_url,
+        "book": row_to_book(row),
+    }
+
+
+
 def send_json(handler, code, obj):
     body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     handler.send_response(code)
@@ -665,6 +836,12 @@ class Handler(BaseHTTPRequestHandler):
             with DB_LOCK:
                 rows = db.execute("SELECT * FROM books WHERE " + " AND ".join(where) + " ORDER BY updated_at", args).fetchall()
             return send_json(self, 200, {"applied": applied, "books": [row_to_book(r) for r in rows], "serverTime": now_iso()})
+
+        if path.startswith("/api/books/") and path.endswith("/enrich"):
+            bid = urllib.parse.unquote(path[len("/api/books/"):-len("/enrich")])
+            if not bid:
+                return send_json(self, 400, {"error": "bad id"})
+            return send_json(self, 200, enrich_book(bid))
 
         if path.startswith("/api/upload/"):
             name = os.path.basename(urllib.parse.unquote(path[len("/api/upload/"):]))
