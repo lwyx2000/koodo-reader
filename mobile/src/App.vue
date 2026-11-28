@@ -5,6 +5,7 @@ import PhysicalBooks from './views/PhysicalBooks.vue'
 import Summary from './views/Summary.vue'
 import Me from './views/Me.vue'
 import ImportSheet from './components/ImportSheet.vue'
+import FilterRow from './components/FilterRow.vue'
 import BookDetail from './views/BookDetail.vue'
 import { allBooks, pendingCounts } from './db'
 import { bootstrap, syncNow, ping } from './sync'
@@ -33,6 +34,8 @@ const searchOpen = ref(false)
 const query = ref('')
 const searchInput = ref(null)
 const sortMode = ref('recent')
+const filterStatus = ref('')
+const filterTag = ref('')
 
 const scroller = ref(null)
 const pullHeight = ref(0)
@@ -85,6 +88,12 @@ const apiHost = computed(() => {
 const filteredBooks = computed(() => {
   let list = activeBooks.value
   if (isListTab.value) list = list.filter((b) => b.type === active.value)
+  if (filterStatus.value) {
+    list = list.filter((b) => ((b.status || '').trim() || '未标记') === filterStatus.value)
+  }
+  if (filterTag.value) {
+    list = list.filter((b) => (b.tags || []).some((t) => String(t).trim() === filterTag.value))
+  }
   const q = query.value.trim().toLowerCase()
   if (q) {
     list = list.filter((b) =>
@@ -99,6 +108,12 @@ const filteredBooks = computed(() => {
   return sorted
 })
 
+const tabBooks = computed(() =>
+  isListTab.value ? activeBooks.value.filter((b) => b.type === active.value) : []
+)
+
+const filtering = computed(() => !!query.value.trim() || !!filterStatus.value || !!filterTag.value)
+
 const tabCount = computed(() => {
   if (active.value === 'summary') return activeBooks.value.length
   if (active.value === 'me') return 0
@@ -108,6 +123,7 @@ const tabCount = computed(() => {
 const sectionEyebrow = computed(() => {
   if (active.value === 'summary') return '阅读数据'
   if (query.value.trim()) return '搜索结果'
+  if (filterStatus.value || filterTag.value) return '筛选结果'
   return '我的书架'
 })
 
@@ -444,10 +460,20 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <FilterRow
+          v-if="isListTab"
+          :books="tabBooks"
+          :status="filterStatus"
+          :tag="filterTag"
+          @update:status="filterStatus = $event"
+          @update:tag="filterTag = $event"
+        />
+
         <Ebooks
           v-if="active === 'ebook'"
           :books="filteredBooks"
           :query="query"
+          :filtering="filtering"
           @open="openBook"
           @import="openImport"
         />
@@ -455,6 +481,7 @@ onBeforeUnmount(() => {
           v-else-if="active === 'physical'"
           :books="filteredBooks"
           :query="query"
+          :filtering="filtering"
           @open="openBook"
           @import="openImport"
         />
@@ -475,7 +502,7 @@ onBeforeUnmount(() => {
         :class="{ active: active === tab.key }"
         :aria-label="tab.label"
         :title="tab.label"
-        @click="active = tab.key"
+        @click="active = tab.key; filterStatus = ''; filterTag = ''"
       >
         <span class="ico-wrap">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">

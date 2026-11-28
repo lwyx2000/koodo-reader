@@ -1,6 +1,7 @@
 import { api } from './api'
 import {
   allBooks,
+  getBook,
   getMeta,
   setMeta,
   pendingChanges,
@@ -60,6 +61,31 @@ export async function syncNow() {
     if (mine && (mine.updated_at || '') > (book.updated_at || '')) continue
     await saveBook(book, false)
     summary.pulled++
+  }
+
+  // 阅读进度存在独立的表里（进度变化不该改动书目的 updated_at），
+  // 所以要在书目同步之后单独拉一次，否则手机上永远看不到电脑读到哪儿。
+  try {
+    const sinceProgress = await getMeta('lastProgressSync', '')
+    const progressRes = await api.progress(sinceProgress)
+    for (const item of progressRes.progress || []) {
+      const mine = await getBook(item.book_id)
+      if (!mine || mine.deleted) continue
+      if ((mine.progress_at || '') >= item.updated_at) continue
+      await saveBook(
+        {
+          ...mine,
+          progress: Math.round(Number(item.percentage || 0) * 100) / 100,
+          progress_at: item.updated_at,
+          progress_location: item.location || null
+        },
+        false
+      )
+      summary.pulled++
+    }
+    if (progressRes.serverTime) await setMeta('lastProgressSync', progressRes.serverTime)
+  } catch (e) {
+    console.warn('progress sync skipped', e)
   }
 
   const serverTime = res.serverTime || new Date().toISOString()

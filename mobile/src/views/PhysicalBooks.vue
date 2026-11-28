@@ -4,7 +4,8 @@ import { api } from '../api'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
-  query: { type: String, default: '' }
+  query: { type: String, default: '' },
+  filtering: { type: Boolean, default: false }
 })
 const emit = defineEmits(['open', 'import'])
 const list = computed(() => props.books.filter((b) => b.type === 'physical'))
@@ -19,10 +20,10 @@ const list = computed(() => props.books.filter((b) => b.type === 'physical'))
         <path d="M12 14v8" />
       </svg>
     </div>
-    <h3>{{ query ? '没有匹配的实体书' : '还没有实体书' }}</h3>
-    <p v-if="query">换个关键词试试，或清空上方搜索框。</p>
+    <h3>{{ filtering ? '没有匹配的实体书' : '还没有实体书' }}</h3>
+    <p v-if="filtering">换个关键词，或清空上方筛选试试。</p>
     <p v-else>扫描书背面的 ISBN 条码，自动查询书名、作者和封面，几秒就能入库。</p>
-    <button v-if="!query" class="btn primary empty-cta" @click="emit('import', 'scan')">
+    <button v-if="!filtering" class="btn primary empty-cta" @click="emit('import', 'scan')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 17px; height: 17px">
         <path d="M3 8V5a2 2 0 0 1 2-2h3" />
         <path d="M16 3h3a2 2 0 0 1 2 2v3" />
@@ -45,6 +46,7 @@ const list = computed(() => props.books.filter((b) => b.type === 'physical'))
       <div class="meta">
         ISBN {{ book.isbn || '—' }}
         <span v-if="book.status" class="tag">{{ book.status }}</span>
+        <span v-for="t in (book.tags || []).slice(0, 2)" :key="t" class="tag tag-plain">#{{ t }}</span>
       </div>
     </div>
     <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">

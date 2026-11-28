@@ -32,6 +32,8 @@ export const api = {
       body: JSON.stringify({ changes, since })
     }),
   lookupIsbn: (isbn) => request('/api/isbn/' + encodeURIComponent(isbn), {}, 40000),
+  progress: (since) =>
+    request('/api/progress' + (since ? '?since=' + encodeURIComponent(since) : ''), {}, 10000),
   upload: async (filename, blob) => {
     const res = await fetch(getBase() + '/api/upload/' + encodeURIComponent(filename), {
       method: 'POST',

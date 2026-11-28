@@ -7,10 +7,19 @@ import { Share } from '@capacitor/share'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
-  query: { type: String, default: '' }
+  query: { type: String, default: '' },
+  filtering: { type: Boolean, default: false }
 })
 const emit = defineEmits(['open', 'import'])
 const list = computed(() => props.books.filter((b) => b.type === 'ebook'))
+
+function progressLabel(book) {
+  const pct = Number(book.progress || 0)
+  if (!pct) return ''
+  if (pct >= 99.5) return '已读完'
+  if (pct < 1) return '不到 1%'
+  return Math.round(pct) + '%'
+}
 
 async function download(book) {
   if (!book.filename) return alert('这本书没有可下载的文件')
@@ -55,10 +64,10 @@ async function download(book) {
         <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
       </svg>
     </div>
-    <h3>{{ query ? '没有匹配的电子书' : '还没有电子书' }}</h3>
-    <p v-if="query">换个关键词试试，或清空上方搜索框。</p>
+    <h3>{{ filtering ? '没有匹配的电子书' : '还没有电子书' }}</h3>
+    <p v-if="filtering">换个关键词，或清空上方筛选试试。</p>
     <p v-else>导入 EPUB、PDF、MOBI 等文件，离线时会先缓存在本机，回到局域网再同步。</p>
-    <button v-if="!query" class="btn primary empty-cta" @click="emit('import', 'file')">
+    <button v-if="!filtering" class="btn primary empty-cta" @click="emit('import', 'file')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 17px; height: 17px">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
         <path d="M14 2v6h6" />
@@ -78,6 +87,11 @@ async function download(book) {
       <div class="meta">
         <span v-if="book.pendingUpload" class="tag">待上传</span>
         <span v-if="book.status" class="tag">{{ book.status }}</span>
+        <span v-for="t in (book.tags || []).slice(0, 2)" :key="t" class="tag tag-plain">#{{ t }}</span>
+      </div>
+      <div v-if="book.progress" class="progress">
+        <div class="progress-bar"><i :style="{ width: Math.min(100, Number(book.progress)) + '%' }"></i></div>
+        <span class="progress-text" :class="{ done: Number(book.progress) >= 99.5 }">{{ progressLabel(book) }}</span>
       </div>
     </div>
     <button class="icon-btn card-action" @click.stop="download(book)" aria-label="下载" title="下载">

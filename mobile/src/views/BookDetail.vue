@@ -60,6 +60,15 @@ function remove() {
           <span class="muted">{{ form.type === 'ebook' ? '电子文件，可下载到本机' : '纸质藏书，记录 ISBN 与书目信息' }}</span>
         </div>
 
+        <div v-if="form.type === 'ebook'" class="progress" style="margin: 4px 0 10px">
+          <div class="progress-bar">
+            <i :style="{ width: Math.min(100, Number(form.progress || 0)) + '%' }"></i>
+          </div>
+          <span class="progress-text" :class="{ done: Number(form.progress || 0) >= 99.5 }">
+            {{ !form.progress ? '尚未开始阅读' : Number(form.progress) >= 99.5 ? '已读完' : Number(form.progress) < 1 ? '刚读到开头' : '读到 ' + Math.round(form.progress) + '%' }}
+          </span>
+        </div>
+
         <label>书名</label>
         <input v-model="form.title" />
         <label>作者</label>
