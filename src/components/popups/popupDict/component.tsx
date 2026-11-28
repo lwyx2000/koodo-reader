@@ -16,6 +16,7 @@ import toast from "react-hot-toast";
 import DatabaseService from "../../../utils/storage/databaseService";
 import { checkPlugin } from "../../../utils/common";
 import { getDictText } from "../../../utils/request/reader";
+import { getLocalAiConfig, localAiText } from "../../../utils/request/localAi";
 declare var window: any;
 class PopupDict extends React.Component<PopupDictProps, PopupDictState> {
   constructor(props: PopupDictProps) {
@@ -69,6 +70,21 @@ class PopupDict extends React.Component<PopupDictProps, PopupDictState> {
   handleDict = async (text: string) => {
     let dictText = "";
     try {
+      const aiCfg = await getLocalAiConfig().catch(() => null);
+      if (aiCfg && aiCfg.enabled) {
+        const lang = ConfigService.getReaderConfig("lang") || "";
+        const target = lang.startsWith("zh") ? "Simplified Chinese" : "English";
+        const prompt =
+          "Explain the English word/phrase below in " + target + ". " +
+          "Return concise HTML with pronunciation, part of speech, meanings and example sentences. " +
+          "Word: " + text;
+        const out = await localAiText(
+          prompt,
+          "You are a professional dictionary. Reply in HTML only, no markdown."
+        );
+        this.setState({ dictText: out, isAddNew: false });
+        return;
+      }
       if (
         this.state.dictService &&
         this.state.dictService !== "official-ai-dict-plugin"

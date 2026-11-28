@@ -1,10 +1,53 @@
-version: '3.5'
+# Koodo Reader 容器化部署
+# 前端 nginx(8101) 反代 /api 到后端；后端容器监听 3001（不映射宿主，避开占用的宿主 3001）
+# 电子书通过 bind mount 落在宿主 /mnt/mydatac/ebook，容器重建/删除不丢书
+
 services:
-  koodo:
-    container_name: koodo
+  koodo-web:
     build:
       context: .
       dockerfile: Dockerfile
+    image: koodo-web:local
+    container_name: koodo-web
     ports:
-      - "80:80/tcp"
+      - "8101:80"
+    depends_on:
+      koodo-server:
+        condition: service_healthy
+    networks:
+      - koodo-net
     restart: unless-stopped
+
+  koodo-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    image: koodo-server:local
+    container_name: koodo-server
+    user: "1000:1000"
+    volumes:
+      # 宿主目录 -> 容器 /data/ebook；server 内 BOOKS_DIR = UPLOADS_DIR/ebook = /data/ebook
+      - /mnt/mydatac/ebook:/data/ebook
+      - /mnt/mydatac/book-library-meta:/config
+    environment:
+      PORT: "3001"
+      UPLOADS_DIR: /data
+      MAX_FILE_SIZE: "500"
+      AI_CONFIG_DIR: /config/ai
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3001/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks:
+      - koodo-net
+    restart: unless-stopped
+
+# 53 上 Docker 预定义地址池已耗尽，显式指定固定子网绕过自动分配
+networks:
+  koodo-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.88.0.0/24

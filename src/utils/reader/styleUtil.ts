@@ -30,7 +30,10 @@ class styleUtil {
     //get style with id of default-style
     let styleElement = doc.getElementById("default-style");
     if (styleElement) {
-      styleElement.textContent = this.getDefaultCss();
+      let css = this.getDefaultCss();
+      if (styleElement.textContent !== css) {
+        styleElement.textContent = css;
+      }
       return;
     } else {
       let css = this.getDefaultCss();

@@ -272,7 +272,7 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       lock = true;
       setTimeout(function () {
         lock = false;
-      }, 1000);
+      }, 300);
       return false;
     });
   };

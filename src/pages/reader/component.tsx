@@ -15,11 +15,13 @@ import BookUtil from "../../utils/file/bookUtil";
 
 let lock = false; //prevent from clicking too fasts
 let throttleTime =
-  ConfigService.getReaderConfig("isSliding") === "yes" ? 1000 : 200;
+  ConfigService.getReaderConfig("isSliding") === "yes" ? 350 : 160;
 let isHovering = false;
 class Reader extends React.Component<ReaderProps, ReaderState> {
   messageTimer!: NodeJS.Timeout;
   tickTimer!: NodeJS.Timeout;
+  readingTime = 0;
+  lastSavedReadingTime = 0;
   constructor(props: ReaderProps) {
     super(props);
     this.state = {
@@ -46,23 +48,89 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
         ?.setAttribute("style", "background-color: rgba(0,0,0,0)");
     }
 
+    window.addEventListener("keydown", this.handleKeyDown);
     this.tickTimer = setInterval(() => {
       if (this.props.currentBook.key) {
-        let time = ConfigService.getObjectConfig(
-          this.props.currentBook.key,
-          "readingTime",
-          0
-        );
-        time += 1;
-        this.setState({ time });
-        ConfigService.setObjectConfig(
-          this.props.currentBook.key,
-          time,
-          "readingTime"
-        );
+        if (this.readingTime === 0) {
+          this.readingTime =
+            ConfigService.getObjectConfig(
+              this.props.currentBook.key,
+              "readingTime",
+              0
+            ) || 0;
+        }
+        this.readingTime += 1;
+        this.setState({ time: this.readingTime });
+        // Persist every 30s instead of every second to avoid localStorage churn.
+        if (this.readingTime - this.lastSavedReadingTime >= 30) {
+          this.flushReadingTime();
+        }
       }
     }, 1000);
   }
+  flushReadingTime = () => {
+    if (!this.props.currentBook.key) return;
+    if (this.readingTime === this.lastSavedReadingTime) return;
+    ConfigService.setObjectConfig(
+      this.props.currentBook.key,
+      this.readingTime,
+      "readingTime"
+    );
+    this.lastSavedReadingTime = this.readingTime;
+  };
+  componentWillUnmount() {
+    clearInterval(this.tickTimer);
+    clearTimeout(this.messageTimer);
+    window.removeEventListener("keydown", this.handleKeyDown);
+    this.flushReadingTime();
+  }
+  handleKeyDown = (event: KeyboardEvent) => {
+    if (!this.props.htmlBook || !this.props.currentBook.key) return;
+    const target = event.target as HTMLElement;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    if (
+      this.state.isOpenLeftPanel ||
+      this.state.isOpenRightPanel ||
+      this.state.isOpenTopPanel ||
+      this.state.isOpenBottomPanel
+    ) {
+      return;
+    }
+    let isPrev = false;
+    let isNext = false;
+    switch (event.key) {
+      case "ArrowLeft":
+      case "PageUp":
+        isPrev = true;
+        break;
+      case "ArrowRight":
+      case "PageDown":
+      case " ":
+        isNext = true;
+        break;
+      default:
+        return;
+    }
+    if (lock) return;
+    lock = true;
+    event.preventDefault();
+    (isPrev
+      ? this.props.htmlBook.rendition.prev()
+      : this.props.htmlBook.rendition.next()
+    ).then(() => {
+      this.handleLocation();
+      setTimeout(() => (lock = false), throttleTime);
+    }).catch(() => {
+      setTimeout(() => (lock = false), throttleTime);
+    });
+  };
   UNSAFE_componentWillMount() {
     let url = document.location.href;
     let firstIndexOfQuestion = url.indexOf("?");
