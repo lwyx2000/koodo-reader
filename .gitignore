@@ -48,3 +48,6 @@ kookit-extra-browser.js
 kookit-extra-browser.mjs
 
 /server/uploads/*
+
+# Android 安装包不进仓库，构建后由 npm run apk:publish 上传到宿主机
+/apk/*.apk

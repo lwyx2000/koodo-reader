@@ -1,5 +1,9 @@
 apply plugin: 'com.android.application'
 
+// Version comes from mobile/package.json (same file vite injects into the web
+// bundle), so the installed APK and the in-app "check update" never disagree.
+def appPkg = new groovy.json.JsonSlurper().parseText(file('../../package.json').text)
+
 android {
     namespace = "com.sos.booklibrary"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +11,8 @@ android {
         applicationId "com.sos.booklibrary"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.1.0"
+        versionCode(appPkg.androidVersionCode ?: 1)
+        versionName appPkg.version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -20,6 +24,12 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+    // Stable output name so scripts/publish-apk.sh always finds the same file.
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            output.outputFileName = "book-library-${variant.buildType.name}.apk"
         }
     }
 }

@@ -1,13 +1,22 @@
 {
   "name": "book-library-mobile",
-  "version": "1.1.0",
+  "version": "1.2.0",
+  "androidVersionCode": 3,
+  "androidReleaseNotes": [
+    "全新应用图标与启动页（纸色 · 墨色 · 赭石）",
+    "扫码入库提升到首屏主按钮",
+    "修复应用内更新无法调起安装程序的问题",
+    "版本号统一来源，支持应用内检查更新"
+  ],
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "cap:sync": "npm run build && cap sync android",
-    "cap:add": "cap add android"
+    "cap:add": "cap add android",
+    "apk": "node scripts/build-apk.mjs",
+    "apk:publish": "bash scripts/publish-apk.sh"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

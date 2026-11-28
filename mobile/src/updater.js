@@ -1,8 +1,13 @@
 import { Filesystem, Directory } from '@capacitor/filesystem'
 import { api, getBase } from './api'
 
-export const APP_VERSION = '1.1.0'
-export const APP_VERSION_CODE = 2
+/* global __APP_VERSION__, __APP_VERSION_CODE__ */
+
+// Version comes from mobile/package.json at build time (vite `define`) and from
+// the same file in android/app/build.gradle, so the installed APK and the
+// in-app update check can never drift apart.
+export const APP_VERSION = __APP_VERSION__
+export const APP_VERSION_CODE = __APP_VERSION_CODE__
 
 const APK_PATH = 'apk/book-library-debug.apk'
 
@@ -29,10 +34,18 @@ function openExternally(url) {
   }
 }
 
+async function sha256Hex(bytes) {
+  if (!window.crypto || !window.crypto.subtle) return ''
+  const digest = await window.crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
 export async function checkUpdate() {
   try {
     const info = await api.appVersion()
-    if (!info.available) return null
+    if (!info || info.available === false) return null
     const remoteCode = Number(info.versionCode || 0)
     return remoteCode > APP_VERSION_CODE ? info : null
   } catch (e) {
@@ -54,12 +67,33 @@ export async function downloadAndInstall(info) {
   const res = await fetch(url)
   if (!res.ok) throw new Error('下载失败 HTTP ' + res.status)
   const bytes = new Uint8Array(await res.arrayBuffer())
-  const saved = await Filesystem.writeFile({
+
+  // The server publishes a sha256 next to the APK; reject a truncated download
+  // instead of handing a broken file to the installer.
+  if (info.sha256) {
+    const actual = await sha256Hex(bytes)
+    if (actual && actual !== String(info.sha256).toLowerCase()) {
+      throw new Error('安装包校验失败，请重试')
+    }
+  }
+
+  await Filesystem.writeFile({
     path: APK_PATH,
     data: bytesToBase64(bytes),
     directory: Directory.Cache,
     recursive: true
   })
-  const uri = saved.uri || (await Filesystem.getUri({ path: APK_PATH, directory: Directory.Cache })).uri
-  window.BookLibraryAndroid.installApk(uri)
+  const saved = await Filesystem.getUri({
+    path: APK_PATH,
+    directory: Directory.Cache
+  })
+  const uri = saved && saved.uri ? saved.uri : ''
+
+  const result = window.BookLibraryAndroid.installApk(uri)
+  if (result === 'need-permission') {
+    throw new Error('请在系统设置中允许「安装未知应用」后重试')
+  }
+  if (result === 'failed') {
+    throw new Error('无法调起系统安装程序')
+  }
 }
