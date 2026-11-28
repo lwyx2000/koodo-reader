@@ -1,0 +1,12 @@
+{
+  "appId": "com.sos.booklibrary",
+  "appName": "书籍管理库",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http",
+    "allowNavigation": ["192.168.3.53", "localhost"]
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

@@ -1,0 +1,29 @@
+services:
+  book-library-api:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    container_name: book-library-api
+    restart: unless-stopped
+    ports:
+      - "8102:8102"
+    volumes:
+      - /mnt/mydatac/ebook:/data
+      - /mnt/mydatac/book-library-meta:/meta
+    environment:
+      DATA_DIR: /data
+      META_DIR: /meta
+      PORT: "8102"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8102/api/health',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  default:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.89.0.0/24
