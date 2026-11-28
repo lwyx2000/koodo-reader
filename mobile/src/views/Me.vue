@@ -5,6 +5,8 @@ import { APP_VERSION, APP_VERSION_CODE, checkUpdate, downloadAndInstall } from '
 import { clearLocalData, pendingCounts } from '../db'
 import { ping } from '../sync'
 import { haptic } from '../haptics'
+import { theme, toggleTheme } from '../theme'
+import { cacheSummary, clearAllCache } from '../reader/bookSource'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -23,6 +25,7 @@ const checking = ref(false)
 const updating = ref(false)
 const uploads = ref(0)
 const autoSync = ref(localStorage.getItem('booklib.autoSync') !== 'off')
+const bookCache = ref({ count: 0, bytes: 0 })
 
 const ebookCount = computed(() => props.books.filter((b) => b.type === 'ebook').length)
 const physicalCount = computed(() => props.books.filter((b) => b.type === 'physical').length)
@@ -119,6 +122,22 @@ async function resetLocal() {
   emit('sync')
 }
 
+async function clearBookCache() {
+  if (!confirm('清空已缓存的电子书文件？\n\n下次阅读时重新从服务器下载，不会影响书库记录。')) return
+  await clearAllCache()
+  await refreshBookCache()
+  result.value = '阅读缓存已清空'
+  haptic(8)
+}
+
+async function refreshBookCache() {
+  try {
+    bookCache.value = await cacheSummary()
+  } catch (e) {
+    /* ignore */
+  }
+}
+
 onMounted(async () => {
   try {
     const counts = await pendingCounts()
@@ -126,6 +145,7 @@ onMounted(async () => {
   } catch (e) {
     /* ignore */
   }
+  await refreshBookCache()
   const infoNow = await checkUpdate()
   if (infoNow) info.value = infoNow
 })
@@ -184,6 +204,21 @@ onMounted(async () => {
         <i></i>
       </label>
       <button class="btn primary" style="width: 100%; margin-top: 12px" @click="emit('sync')">立即同步</button>
+    </div>
+
+    <h3>阅读与外观</h3>
+    <div class="me-card">
+      <label class="me-switch">
+        <span>夜间模式</span>
+        <input type="checkbox" :checked="theme === 'night'" @change="toggleTheme" />
+        <i></i>
+      </label>
+      <div class="me-row">
+        <span>电子书离线缓存</span>
+        <span class="me-value">{{ bookCache.count }} 个 · {{ formatSize(bookCache.bytes) }}</span>
+      </div>
+      <button class="btn sm" :disabled="!bookCache.count" @click="clearBookCache">清空阅读缓存</button>
+      <p class="muted" style="margin: 10px 0 0">打开过的电子书会自动存到本机，断网也能继续读；阅读进度会同步到后端。</p>
     </div>
 
     <h3>版本与升级</h3>

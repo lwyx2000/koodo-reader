@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
 import Ebooks from './views/Ebooks.vue'
 import PhysicalBooks from './views/PhysicalBooks.vue'
 import Summary from './views/Summary.vue'
@@ -7,17 +7,23 @@ import Me from './views/Me.vue'
 import ImportSheet from './components/ImportSheet.vue'
 import FilterRow from './components/FilterRow.vue'
 import BookDetail from './views/BookDetail.vue'
-import { allBooks, pendingCounts } from './db'
+import { allBooks, pendingCounts, saveBook } from './db'
 import { bootstrap, syncNow, ping } from './sync'
 import { api, getBase } from './api'
 import { checkUpdate, downloadAndInstall } from './updater'
 import { haptic } from './haptics'
+import { theme, toggleTheme } from './theme'
+import { queueProgress, flushProgress } from './progress'
+
+// 阅读器按需加载，避免 epub/pdf 解析库拖慢启动
+const Reader = defineAsyncComponent(() => import('./reader/Reader.vue'))
 
 const active = ref('ebook')
 const books = ref([])
 const showImport = ref(false)
 const importMode = ref('menu')
 const selected = ref(null)
+const readerBook = ref(null)
 const status = ref('')
 const updateInfo = ref(null)
 const updating = ref(false)
@@ -222,8 +228,73 @@ function openBook(book) {
   selected.value = book
 }
 
+/* ---------- 阅读器 ---------- */
+let progressTimer = null
+let progressPending = null
+
+function openReader(book) {
+  if (!book || !book.filename) {
+    alert('这本书没有关联电子文件')
+    return
+  }
+  haptic(8)
+  // 深拷贝一份，避免把列表里的响应式对象带进阅读器后写库失败
+  let plain
+  try {
+    plain = JSON.parse(JSON.stringify(book))
+  } catch (e) {
+    plain = { ...book }
+  }
+  readerBook.value = plain
+}
+
+function onReaderProgress(p) {
+  if (!readerBook.value) return
+  const pct = Math.round((p && p.pct ? p.pct : 0) * 10000) / 100
+  const record = {
+    ...readerBook.value,
+    progress: pct,
+    progress_at: new Date().toISOString(),
+    progress_location: (p && p.loc) || null
+  }
+  readerBook.value = record
+  progressPending = record
+  clearTimeout(progressTimer)
+  progressTimer = setTimeout(() => {
+    persistProgress()
+  }, 1500)
+}
+
+async function persistProgress() {
+  const record = progressPending
+  progressPending = null
+  if (!record) return
+  // 展开 Proxy 后再落库：IndexedDB 的结构化克隆无法处理 Vue 响应式对象
+  let plain
+  try {
+    plain = JSON.parse(JSON.stringify(record))
+  } catch (e) {
+    plain = { ...record }
+  }
+  await saveBook(plain, false)
+  queueProgress({ bookId: plain.id, percentage: plain.progress, location: plain.progress_location })
+  flushProgress()
+}
+
+async function closeReader() {
+  clearTimeout(progressTimer)
+  await persistProgress()
+  readerBook.value = null
+  await reload()
+  doSync(false)
+}
+
 /** 统一返回入口：原生返回键与边缘手势都走这里；返回 false 表示已在首页 */
 function goBack() {
+  if (readerBook.value) {
+    closeReader()
+    return true
+  }
   if (showImport.value) {
     showImport.value = false
     return true
@@ -365,6 +436,20 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="header-actions">
+          <button
+            class="icon-btn"
+            :aria-label="theme === 'night' ? '切换到日间' : '切换到夜间'"
+            :title="theme === 'night' ? '日间模式' : '夜间模式'"
+            @click="toggleTheme"
+          >
+            <svg v-if="theme === 'night'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+            </svg>
+          </button>
           <button class="icon-btn" :class="{ 'is-active': searchOpen }" aria-label="搜索" title="搜索" @click="toggleSearch">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="7" />
@@ -475,6 +560,7 @@ onBeforeUnmount(() => {
           :query="query"
           :filtering="filtering"
           @open="openBook"
+          @read="openReader"
           @import="openImport"
         />
         <PhysicalBooks
@@ -519,6 +605,13 @@ onBeforeUnmount(() => {
       @close="showImport = false"
       @imported="reload(); showImport = false; refresh()"
     />
-    <BookDetail v-if="selected" :book="selected" @close="selected = null; reload(); doSync(false)" />
+    <BookDetail
+      v-if="selected"
+      :book="selected"
+      @close="selected = null; reload(); doSync(false)"
+      @read="selected = null; openReader($event)"
+    />
+
+    <Reader v-if="readerBook" :book="readerBook" @close="closeReader" @progress="onReaderProgress" />
   </div>
 </template>

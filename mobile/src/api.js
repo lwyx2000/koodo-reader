@@ -34,6 +34,16 @@ export const api = {
   lookupIsbn: (isbn) => request('/api/isbn/' + encodeURIComponent(isbn), {}, 40000),
   progress: (since) =>
     request('/api/progress' + (since ? '?since=' + encodeURIComponent(since) : ''), {}, 10000),
+  pushProgress: (items) =>
+    request(
+      '/api/progress',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items })
+      },
+      10000
+    ),
   upload: async (filename, blob) => {
     const res = await fetch(getBase() + '/api/upload/' + encodeURIComponent(filename), {
       method: 'POST',
@@ -42,6 +52,7 @@ export const api = {
     if (!res.ok) throw new Error('上传失败 HTTP ' + res.status)
     return res.json()
   },
+  fileUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename),
   downloadUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename) + '?download=1',
   apkUrl: (filename) => getBase() + '/download/' + encodeURIComponent(filename || 'book-library-debug.apk'),
   coverUrl: (path) => (path && path.startsWith('/api/') ? getBase() + path : path || '')

@@ -1,6 +1,8 @@
+import { watch } from 'vue'
 import { createApp } from 'vue'
 import App from './App.vue'
 import './styles.css'
+import { followSystem, initTheme, theme } from './theme'
 
 // 原生桥能拿到真实的状态栏/导航栏高度：WebView 是全屏铺开的（edge-to-edge），
 // Android WebView 对 env(safe-area-inset-*) 支持不可靠，靠这两个变量把界面推到
@@ -20,5 +22,21 @@ function applySystemInsets() {
 
 applySystemInsets()
 window.addEventListener('resize', applySystemInsets)
+
+followSystem()
+initTheme()
+
+// 让原生状态栏图标跟着日间/夜间切换（桥存在时才有）
+function syncStatusBar() {
+  const bridge = window.BookLibraryAndroid
+  if (!bridge || !bridge.setDarkMode) return
+  try {
+    bridge.setDarkMode(theme.value === 'night')
+  } catch (e) {
+    /* 老版本 APK 没有这个方法 */
+  }
+}
+syncStatusBar()
+watch(theme, syncStatusBar)
 
 createApp(App).mount('#app')

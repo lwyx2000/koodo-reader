@@ -6,7 +6,8 @@
     "新图标：赭石方印「拾」，与电脑端侧边栏一致",
     "阅读进度跨端同步，书卡上显示读到多少",
     "标签与状态筛选，可一键筛出正在读",
-    "批量补封面后 App 也能看到新封面"
+    "批量补封面后 App 也能看到新封面",
+    "App 内直接阅读 EPUB / PDF / TXT / Markdown / 网页 / FB2 / Word / 漫画包，支持夜间与护眼配色"
   ],
   "private": true,
   "type": "module",
@@ -24,7 +25,12 @@
     "@capacitor/filesystem": "^8.0.2",
     "@capacitor/share": "^8.0.2",
     "@capacitor-mlkit/barcode-scanning": "^8.2.2",
+    "epubjs": "^0.3.93",
+    "jszip": "^3.10.2",
     "localforage": "^1.10.0",
+    "mammoth": "^1.13.0",
+    "marked": "^18.3.0",
+    "pdfjs-dist": "^6.5.438",
     "vue": "^3.5.13"
   },
   "devDependencies": {

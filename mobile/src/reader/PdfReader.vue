@@ -1,0 +1,277 @@
+<script setup>
+import { onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
+import * as pdfjsLib from 'pdfjs-dist'
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
+
+const props = defineProps({
+  buffer: { type: [ArrayBuffer, Object], required: true },
+  settings: { type: Object, required: true },
+  startPage: { type: Number, default: 0 }
+})
+const emit = defineEmits(['progress', 'toggle', 'ready', 'error'])
+
+const scroller = ref(null)
+const canvasHost = ref(null)
+const total = ref(0)
+const zoom = ref(1)
+const current = ref(1)
+const ready = ref(false)
+
+let doc = null
+let pages = [] // { el, canvas, ratio, rendered, task, viewportW }
+let observer = null
+let ro = null
+let gen = 0
+let scrollTimer = 0
+let layoutWidth = 0
+
+const THEME = {
+  paper: { bg: '#f4efe4', shadow: 'rgba(0,0,0,.08)' },
+  sepia: { bg: '#efe2c9', shadow: 'rgba(0,0,0,.08)' },
+  night: { bg: '#14120f', shadow: 'rgba(0,0,0,.5)' }
+}
+
+function pad() {
+  return Math.max(8, Math.min(props.settings.margin, 40))
+}
+
+function targetWidth() {
+  const w = layoutWidth || (scroller.value ? scroller.value.clientWidth : 360)
+  return Math.max(120, w - pad() * 2)
+}
+
+function scaleFor(ratio) {
+  // 以“页面在 scale=1 时的宽度”为基准，避免把宽高比当成缩放因子
+  const baseWidth = baseWidthPx || 612
+  return (targetWidth() * zoom.value) / Math.max(1, baseWidth)
+}
+
+async function renderPage(item) {
+  if (!doc || item.rendered || item.rendering) return
+  item.rendering = true
+  const myGen = gen
+  try {
+    const page = await doc.getPage(item.number)
+    if (myGen !== gen) return
+    const scale = scaleFor(item.ratio)
+    const viewport = page.getViewport({ scale })
+    const dpr = Math.min(3, window.devicePixelRatio || 1)
+    const canvas = item.canvas
+    canvas.width = Math.floor(viewport.width * dpr)
+    canvas.height = Math.floor(viewport.height * dpr)
+    canvas.style.width = Math.floor(viewport.width) + 'px'
+    canvas.style.height = Math.floor(viewport.height) + 'px'
+    const ctx = canvas.getContext('2d', { alpha: false })
+    ctx.save()
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.restore()
+    const task = page.render({ canvasContext: ctx, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null })
+    item.task = task
+    await task.promise
+    if (myGen !== gen) return
+    item.rendered = true
+    item.el.style.height = Math.floor(viewport.height) + 'px'
+  } catch (e) {
+    if (e && e.name !== 'RenderingCancelledException') {
+      item.failed = true
+    }
+  } finally {
+    item.rendering = false
+  }
+}
+
+function resetPages() {
+  gen += 1
+  if (observer) observer.disconnect()
+  if (!canvasHost.value) return
+  canvasHost.value.innerHTML = ''
+  pages = []
+  const ratio = baseRatio || 0.7071
+  for (let i = 1; i <= total.value; i += 1) {
+    const el = document.createElement('div')
+    el.className = 'pdf-page'
+    el.dataset.page = String(i)
+    const canvas = document.createElement('canvas')
+    el.appendChild(canvas)
+    el.style.height = Math.floor(scaleFor(ratio) * (baseWidthPx || 612) * ratio) + 'px'
+    canvasHost.value.appendChild(el)
+    pages.push({ number: i, el, canvas, ratio, rendered: false, rendering: false })
+  }
+  observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const idx = Number(entry.target.dataset.page) - 1
+        const item = pages[idx]
+        if (item) renderPage(item)
+        // 预热下一页
+        const nxt = pages[idx + 1]
+        if (nxt) renderPage(nxt)
+      }
+    },
+    { root: scroller.value, rootMargin: '900px 0px' }
+  )
+  for (const item of pages) observer.observe(item.el)
+}
+
+let baseRatio = 0.7071
+let baseWidthPx = 612
+
+function onScroll() {
+  if (!scroller.value || !pages.length) return
+  const top = scroller.value.scrollTop
+  const mid = top + scroller.value.clientHeight * 0.35
+  let found = 1
+  for (const item of pages) {
+    const start = item.el.offsetTop
+    if (start <= mid) found = item.number
+    else break
+  }
+  if (found !== current.value) current.value = found
+  const max = Math.max(1, scroller.value.scrollHeight - scroller.value.clientHeight)
+  const pct = Math.min(1, Math.max(0, top / max))
+  clearTimeout(scrollTimer)
+  scrollTimer = setTimeout(() => {
+    emit('progress', { pct, page: found, total: total.value })
+  }, 120)
+}
+
+function scrollToPage(n, smooth = true) {
+  const item = pages[n - 1]
+  if (!item || !scroller.value) return
+  scroller.value.scrollTo({ top: item.el.offsetTop - 4, behavior: smooth ? 'smooth' : 'auto' })
+}
+
+function onTap() {
+  emit('toggle')
+}
+
+function scrollByView(dir) {
+  if (!scroller.value) return
+  scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.92, behavior: 'smooth' })
+}
+
+async function load() {
+  try {
+    doc = await pdfjsLib.getDocument({ data: props.buffer, isEvalSupported: false }).promise
+    total.value = doc.numPages
+    const p1 = await doc.getPage(1)
+    const vp = p1.getViewport({ scale: 1 })
+    baseRatio = vp.height / Math.max(1, vp.width)
+    baseWidthPx = vp.width
+    layoutWidth = scroller.value ? scroller.value.clientWidth : 360
+    await nextTick()
+    resetPages()
+    ready.value = true
+    if (props.startPage > 0 && props.startPage <= total.value) {
+      current.value = props.startPage
+      setTimeout(() => scrollToPage(props.startPage, false), 60)
+    }
+    emit('ready')
+    emitProgress(current.value)
+  } catch (e) {
+    emit('error', e)
+  }
+}
+
+function emitProgress(page) {
+  const n = Math.max(1, total.value)
+  const pct = n > 1 ? Math.min(1, Math.max(0, (page - 1) / (n - 1))) : 0
+  emit('progress', { pct, page, total: total.value })
+}
+
+function setZoom(next) {
+  const v = Math.min(3, Math.max(0.6, next))
+  if (Math.abs(v - zoom.value) < 0.01) return
+  zoom.value = v
+  const keep = current.value
+  resetPages()
+  setTimeout(() => scrollToPage(keep, false), 50)
+}
+
+onMounted(() => {
+  load()
+  if (scroller.value) {
+    scroller.value.addEventListener('scroll', onScroll, { passive: true })
+    ro = new ResizeObserver(() => {
+      const w = scroller.value.clientWidth
+      if (Math.abs(w - layoutWidth) > 2) {
+        layoutWidth = w
+        const keep = current.value
+        resetPages()
+        setTimeout(() => scrollToPage(keep, false), 50)
+      }
+    })
+    ro.observe(scroller.value)
+  }
+})
+
+watch(
+  () => props.settings.margin,
+  () => {
+    if (!ready.value) return
+    const keep = current.value
+    layoutWidth = scroller.value ? scroller.value.clientWidth : layoutWidth
+    resetPages()
+    setTimeout(() => scrollToPage(keep, false), 50)
+  }
+)
+
+onBeforeUnmount(() => {
+  gen += 1
+  clearTimeout(scrollTimer)
+  if (observer) observer.disconnect()
+  if (ro) ro.disconnect()
+  if (scroller.value) scroller.value.removeEventListener('scroll', onScroll)
+  for (const item of pages) {
+    if (item.task) {
+      try {
+        item.task.cancel()
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  }
+  if (doc) {
+    try {
+      doc.destroy()
+    } catch (e) {
+      /* ignore */
+    }
+  }
+  doc = null
+})
+
+defineExpose({
+  next: () => scrollByView(1),
+  prev: () => scrollByView(-1),
+  scrollBy: scrollByView,
+  seek: (pct) => {
+    const n = Math.min(total.value, Math.max(1, Math.round(pct * (total.value - 1)) + 1))
+    scrollToPage(n, true)
+  },
+  zoomIn: () => setZoom(zoom.value + 0.2),
+  zoomOut: () => setZoom(zoom.value - 0.2),
+  currentPage: () => current.value,
+  totalPages: () => total.value
+})
+</script>
+
+<template>
+  <div
+    ref="scroller"
+    class="pdf-scroll"
+    :style="{ background: (THEME[settings.theme] || THEME.paper).bg }"
+    @click="onTap"
+  >
+    <div
+      ref="canvasHost"
+      class="pdf-pages"
+      :style="{ padding: pad() + 'px' }"
+    ></div>
+    <div v-if="!ready" class="rd-loading">正在解析 PDF…</div>
+  </div>
+</template>

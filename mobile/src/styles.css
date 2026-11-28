@@ -29,6 +29,8 @@
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 20px;
+  --chrome: rgba(250, 246, 237, 0.95);
+  --glow: #fbf7ee;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* 原生桥会写入真实状态栏高度，浏览器里退回 safe-area */
   --sat: env(safe-area-inset-top, 0px);
@@ -37,6 +39,39 @@
     "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
   background: var(--bg);
   color: var(--ink);
+}
+
+/* 夜间模式：暖黑底 · 米白字 · 陶土色强调 */
+html[data-theme="night"] {
+  color-scheme: dark;
+  --paper: #14120f;
+  --paper-raised: #1d1a16;
+  --bg: #14120f;
+  --bg-soft: #1b1814;
+  --surface: #1d1a16;
+  --ink: #ddd4c5;
+  --ink-strong: #f3ebdd;
+  --muted: #a2988a;
+  --faint: #7d7466;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --accent: #c07a45;
+  --accent-strong: #d99a63;
+  --accent-soft: rgba(217, 154, 99, 0.14);
+  --accent-ink: #e0a878;
+  --danger: #e0785f;
+  --danger-soft: rgba(224, 120, 95, 0.13);
+  --amber: #d5a24a;
+  --amber-soft: rgba(213, 162, 74, 0.13);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --chrome: rgba(20, 18, 15, 0.94);
+  --glow: #211d18;
+}
+
+html[data-theme="night"] .tag-plain {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 * {
@@ -56,6 +91,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   -webkit-tap-highlight-color: transparent;
+  transition: background 0.24s ease, color 0.24s ease;
 }
 
 button,
@@ -87,8 +123,8 @@ button:disabled {
   margin: 0 auto;
   background: radial-gradient(
       120% 70% at 50% 0%,
-      #fbf7ee 0%,
-      rgba(251, 247, 238, 0) 62%
+      var(--glow) 0%,
+      transparent 62%
     ),
     var(--bg);
   position: relative;
@@ -102,7 +138,7 @@ button:disabled {
   top: 0;
   z-index: 30;
   padding: calc(var(--sat, env(safe-area-inset-top, 0px)) + 10px) 16px 0;
-  background: rgba(251, 247, 238, 0.94);
+  background: var(--chrome);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--line);
@@ -571,7 +607,12 @@ h3:first-child {
   flex: 0 0 auto;
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
+  padding: 4px;
+  text-align: center;
+  line-height: 1.25;
+  word-break: break-word;
+  overflow: hidden;
   box-shadow: inset 0 0 0 1px rgba(157, 83, 39, 0.14);
 }
 
@@ -686,7 +727,7 @@ nav {
   max-width: 560px;
   min-height: 62px;
   padding: 6px 10px calc(6px + var(--sab, env(safe-area-inset-bottom, 0px)));
-  background: rgba(250, 246, 237, 0.95);
+  background: var(--chrome);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-top: 1px solid var(--line);
@@ -984,7 +1025,7 @@ label {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 16px;
-  background: rgba(250, 246, 237, 0.94);
+  background: var(--chrome);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--line);
@@ -1024,7 +1065,7 @@ label {
   display: flex;
   gap: 8px;
   padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-  background: rgba(250, 246, 237, 0.95);
+  background: var(--chrome);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-top: 1px solid var(--line);
@@ -1811,4 +1852,48 @@ body.barcode-scanner-active .app {
 .tag-plain {
   background: rgba(31, 28, 23, 0.06);
   color: var(--muted);
+}
+
+.tag-cached {
+  background: rgba(68, 128, 84, 0.14);
+  color: #3f7d51;
+}
+
+html[data-theme="night"] .tag-cached {
+  background: rgba(122, 190, 143, 0.16);
+  color: #8fc9a1;
+}
+
+.theme-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-soft);
+  transition: background 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+
+.theme-switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.22s var(--ease), background 0.2s ease;
+}
+
+.theme-switch.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.theme-switch.on i {
+  transform: translateX(22px);
+  background: #fff;
 }

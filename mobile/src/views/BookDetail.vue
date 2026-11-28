@@ -4,7 +4,7 @@ import { api } from '../api'
 import { saveBook, deleteBook } from '../db'
 
 const props = defineProps({ book: { type: Object, required: true } })
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'read'])
 
 const form = reactive({
   ...props.book,
@@ -19,10 +19,21 @@ function formatSize(bytes) {
   return Math.max(1, Math.round(n / 1024)) + ' KB'
 }
 
-function save() {
+function persisted() {
   const tags = form.tagText.split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
-  saveBook({ ...form, tags })
+  const record = { ...form, tags }
+  saveBook(record)
+  return record
+}
+
+function save() {
+  persisted()
   emit('close')
+}
+
+function startRead() {
+  const record = persisted()
+  emit('read', record)
 }
 
 function remove() {
@@ -106,8 +117,9 @@ function remove() {
     </div>
 
     <div class="detail-footer">
-      <button class="btn primary" @click="save">保存</button>
-      <a v-if="form.type === 'ebook' && form.filename" class="btn" :href="api.downloadUrl(form.filename)" download>下载电子书</a>
+      <button v-if="form.type === 'ebook' && form.filename" class="btn primary" @click="startRead">开始阅读</button>
+      <button class="btn" @click="save">保存</button>
+      <a v-if="form.type === 'ebook' && form.filename" class="btn" :href="api.downloadUrl(form.filename)" download>下载</a>
     </div>
   </div>
 </template>
