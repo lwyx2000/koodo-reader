@@ -1,0 +1,1086 @@
+/* 拾卷 · PC 书库页面（电子书 / 实体书 / 汇总 / 我的）
+   配色沿用「纸色 · 墨色 · 赭石」，变量在 design-refresh.css 中定义。 */
+
+body.sj-focus .header {
+  display: none !important;
+}
+
+body.sj-focus .manager > .header {
+  display: none !important;
+}
+
+.sj-page {
+  position: absolute;
+  inset: 0 0 0 var(--sj-sidebar-w, 220px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--dr-paper);
+  transition: left 0.22s var(--dr-ease);
+}
+
+.sj-page.is-collapsed {
+  left: 70px;
+}
+
+.sj-page *,
+.sj-page *::before,
+.sj-page *::after {
+  box-sizing: border-box;
+}
+
+.sj-page *,
+.sj-page *::before,
+.sj-page *::after {
+  box-sizing: border-box;
+}
+
+.sj-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 40px 56px;
+}
+
+/* ---------- 页头 ---------- */
+
+.sj-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  padding: 42px 0 16px;
+  background: linear-gradient(
+    to bottom,
+    var(--dr-paper) 72%,
+    rgba(246, 241, 230, 0)
+  );
+}
+
+.sj-head-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.sj-title {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  min-width: 0;
+}
+
+.sj-title h2 {
+  margin: 0;
+  font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia,
+    serif;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--dr-ink-strong);
+}
+
+.sj-title .sj-sub {
+  font-size: 13px;
+  color: var(--dr-ink-muted);
+  white-space: nowrap;
+}
+
+.sj-title .sj-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: #a3a094;
+  vertical-align: middle;
+}
+
+.sj-title .sj-dot.on {
+  background: #5f8a5f;
+  box-shadow: 0 0 0 3px rgba(95, 138, 95, 0.14);
+}
+
+.sj-title .sj-dot.off {
+  background: #b5695b;
+  box-shadow: 0 0 0 3px rgba(181, 105, 91, 0.14);
+}
+
+.sj-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---------- 控件 ---------- */
+
+.sj-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--dr-line);
+  border-radius: 12px;
+  background: var(--dr-paper-raised);
+  color: var(--dr-ink);
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.16s var(--dr-ease), box-shadow 0.16s var(--dr-ease),
+    background 0.16s var(--dr-ease), border-color 0.16s var(--dr-ease);
+}
+
+.sj-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--dr-shadow-sm);
+  border-color: rgba(157, 83, 39, 0.32);
+}
+
+.sj-btn:active {
+  transform: translateY(0);
+}
+
+.sj-btn.primary {
+  background: var(--dr-accent);
+  border-color: var(--dr-accent);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(157, 83, 39, 0.24);
+}
+
+.sj-btn.primary:hover {
+  box-shadow: 0 12px 26px rgba(157, 83, 39, 0.3);
+}
+
+.sj-btn.ghost {
+  background: transparent;
+}
+
+.sj-btn.sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.sj-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+}
+
+.sj-input,
+.sj-select {
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--dr-line);
+  border-radius: 12px;
+  background: var(--dr-paper-raised);
+  color: var(--dr-ink);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.16s var(--dr-ease), box-shadow 0.16s var(--dr-ease);
+}
+
+.sj-select {
+  min-width: 148px;
+  padding: 0 32px 0 14px;
+  cursor: pointer;
+}
+
+.sj-input::placeholder {
+  color: rgba(122, 114, 100, 0.72);
+}
+
+.sj-input:focus,
+.sj-select:focus {
+  border-color: rgba(157, 83, 39, 0.45);
+  box-shadow: 0 0 0 4px rgba(157, 83, 39, 0.1);
+}
+
+.sj-search {
+  position: relative;
+  flex: 1;
+  max-width: 360px;
+}
+
+.sj-search .sj-input {
+  width: 100%;
+  padding-left: 38px;
+}
+
+.sj-search svg {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.sj-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+}
+
+/* ---------- 电子书网格 ---------- */
+
+.sj-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 26px 22px;
+}
+
+.sj-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.sj-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 10px;
+  overflow: hidden;
+  background: linear-gradient(150deg, #e8dfcc, #d8cbb2);
+  box-shadow: 0 8px 20px rgba(58, 44, 26, 0.14);
+  transition: transform 0.22s var(--dr-ease), box-shadow 0.22s var(--dr-ease);
+}
+
+.sj-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sj-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  text-align: center;
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 15px;
+  line-height: 1.5;
+  color: rgba(62, 56, 47, 0.78);
+  background-image: repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.16) 0 6px,
+      transparent 6px 12px
+    ),
+    linear-gradient(150deg, #ece3d1, #dbcdb4 60%, #cfbfa3);
+}
+
+.sj-card:hover .sj-cover {
+  transform: translateY(-4px);
+  box-shadow: 0 16px 32px rgba(58, 44, 26, 0.22);
+}
+
+.sj-card-actions {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  gap: 6px;
+  padding: 10px;
+  background: linear-gradient(to top, rgba(28, 26, 22, 0.72), transparent);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.18s var(--dr-ease), transform 0.18s var(--dr-ease);
+}
+
+.sj-card:hover .sj-card-actions {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.sj-card-actions .sj-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  border-radius: 9px;
+  background: rgba(253, 250, 243, 0.94);
+  border-color: transparent;
+  flex: 1;
+  justify-content: center;
+}
+
+.sj-card-actions .sj-btn.danger {
+  color: #9c3d28;
+}
+
+.sj-card-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--dr-ink-strong);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sj-card-meta {
+  font-size: 12px;
+  color: var(--dr-ink-muted);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 16px;
+}
+
+.sj-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--dr-accent-soft);
+  color: var(--dr-accent);
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.sj-badge.grey {
+  background: rgba(31, 28, 23, 0.07);
+  color: var(--dr-ink-muted);
+}
+
+/* ---------- 实体书列表 ---------- */
+
+.sj-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sj-row {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 168px 86px 76px;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--dr-paper-raised);
+  border: 1px solid transparent;
+  box-shadow: var(--dr-shadow-sm);
+  transition: transform 0.16s var(--dr-ease), box-shadow 0.16s var(--dr-ease),
+    border-color 0.16s var(--dr-ease);
+}
+
+.sj-row:hover {
+  transform: translateY(-1px);
+  border-color: rgba(157, 83, 39, 0.22);
+  box-shadow: 0 10px 24px rgba(58, 44, 26, 0.1);
+}
+
+.sj-row-cover {
+  width: 44px;
+  height: 60px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: linear-gradient(150deg, #e8dfcc, #d8cbb2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Songti SC", Georgia, serif;
+  font-size: 16px;
+  color: rgba(62, 56, 47, 0.7);
+}
+
+.sj-row-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sj-row-main {
+  min-width: 0;
+}
+
+.sj-row-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--dr-ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sj-row-sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--dr-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sj-row-col {
+  font-size: 13px;
+  color: var(--dr-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sj-row-col.mono {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+
+.sj-row-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.sj-icon-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dr-ink-muted);
+  cursor: pointer;
+  transition: background 0.16s var(--dr-ease), color 0.16s var(--dr-ease);
+}
+
+.sj-icon-btn:hover {
+  background: rgba(31, 28, 23, 0.06);
+  color: var(--dr-accent);
+}
+
+/* ---------- 空态 / 加载 ---------- */
+
+.sj-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 96px 24px;
+  text-align: center;
+  color: var(--dr-ink-muted);
+}
+
+.sj-empty-mark {
+  width: 74px;
+  height: 74px;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+  background: radial-gradient(
+    circle at 32% 28%,
+    rgba(157, 83, 39, 0.16),
+    rgba(157, 83, 39, 0.05)
+  );
+  color: var(--dr-accent);
+}
+
+.sj-empty h3 {
+  margin: 0;
+  font-family: "Songti SC", Georgia, serif;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--dr-ink-strong);
+}
+
+.sj-empty p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.8;
+  max-width: 420px;
+}
+
+.sj-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 60px 4px;
+  font-size: 13.5px;
+  color: var(--dr-ink-muted);
+}
+
+.sj-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgba(157, 83, 39, 0.2);
+  border-top-color: var(--dr-accent);
+  animation: sj-spin 0.8s linear infinite;
+}
+
+@keyframes sj-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 汇总 ---------- */
+
+.sj-hero {
+  position: relative;
+  display: flex;
+  align-items: flex-end
+  ;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 30px 34px;
+  margin-bottom: 22px;
+  border-radius: 20px;
+  color: #f6f1e6;
+  background: linear-gradient(135deg, #2f2a23, #4a3d2e 58%, #7a4a28);
+  box-shadow: 0 18px 40px rgba(47, 42, 35, 0.26);
+  overflow: hidden;
+}
+
+.sj-hero::after {
+  content: "";
+  position: absolute;
+  right: -60px;
+  top: -70px;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(246, 241, 230, 0.16),
+    transparent 66%
+  );
+}
+
+.sj-hero-label {
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  opacity: 0.62;
+}
+
+.sj-hero-num {
+  font-family: "Songti SC", Georgia, serif;
+  font-size: 56px;
+  line-height: 1.05;
+  font-weight: 600;
+  margin-top: 6px;
+}
+
+.sj-hero-num small {
+  font-size: 17px;
+  font-weight: 400;
+  margin-left: 8px;
+  opacity: 0.7;
+  font-family: inherit;
+}
+
+.sj-hero-side {
+  display: flex;
+  gap: 26px;
+  position: relative;
+  z-index: 1;
+}
+
+.sj-hero-side div {
+  text-align: right;
+}
+
+.sj-hero-side span {
+  display: block;
+  font-size: 12px;
+  opacity: 0.6;
+  letter-spacing: 0.08em;
+}
+
+.sj-hero-side strong {
+  font-family: "Songti SC", Georgia, serif;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.sj-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.sj-stat {
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: var(--dr-paper-raised);
+  box-shadow: var(--dr-shadow-sm);
+  border: 1px solid transparent;
+}
+
+.sj-stat span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--dr-ink-muted);
+  margin-bottom: 8px;
+}
+
+.sj-stat strong {
+  font-family: "Songti SC", Georgia, serif;
+  font-size: 25px;
+  font-weight: 600;
+  color: var(--dr-ink-strong);
+}
+
+.sj-stat em {
+  font-style: normal;
+  font-size: 12.5px;
+  color: var(--dr-ink-muted);
+  margin-left: 5px;
+}
+
+.sj-panel {
+  padding: 22px 24px;
+  border-radius: 18px;
+  background: var(--dr-paper-raised);
+  box-shadow: var(--dr-shadow-sm);
+}
+
+.sj-panel + .sj-panel {
+  margin-top: 14px;
+}
+
+.sj-panel h3 {
+  margin: 0 0 18px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dr-ink-strong);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.sj-panel h3 small {
+  font-weight: 400;
+  font-size: 12.5px;
+  color: var(--dr-ink-muted);
+}
+
+.sj-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  height: 156px;
+  border-bottom: 1px solid var(--dr-line);
+  padding-bottom: 2px;
+}
+
+.sj-bar-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  justify-content: flex-end;
+}
+
+.sj-bar {
+  width: 100%;
+  max-width: 46px;
+  border-radius: 7px 7px 3px 3px;
+  background: linear-gradient(to top, rgba(157, 83, 39, 0.85), #b97046);
+  min-height: 3px;
+  transition: height 0.4s var(--dr-ease);
+}
+
+.sj-bar.zero {
+  background: rgba(31, 28, 23, 0.14);
+  height: 2px !important;
+}
+
+.sj-bar-label {
+  font-size: 11.5px;
+  color: var(--dr-ink-muted);
+}
+
+.sj-split {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(31, 28, 23, 0.08);
+  margin: 6px 0 10px;
+}
+
+.sj-split i {
+  display: block;
+  height: 100%;
+}
+
+.sj-split-legend {
+  display: flex;
+  gap: 18px;
+  font-size: 12.5px;
+  color: var(--dr-ink-muted);
+}
+
+.sj-split-legend b {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  margin-right: 6px;
+}
+
+/* ---------- 我的 ---------- */
+
+.sj-me {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.sj-me-card {
+  padding: 20px 22px;
+  border-radius: 18px;
+  background: var(--dr-paper-raised);
+  box-shadow: var(--dr-shadow-sm);
+  border: 1px solid transparent;
+}
+
+.sj-me-card.wide {
+  grid-column: 1 / -1;
+}
+
+.sj-me-card h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dr-ink-strong);
+}
+
+.sj-me-card > p.sj-hint {
+  margin: 0 0 16px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--dr-ink-muted);
+}
+
+.sj-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.sj-field .sj-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sj-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  font-size: 13.5px;
+  border-bottom: 1px dashed var(--dr-line);
+}
+
+.sj-kv:last-child {
+  border-bottom: none;
+}
+
+.sj-kv span {
+  color: var(--dr-ink-muted);
+}
+
+.sj-kv strong {
+  font-weight: 500;
+  color: var(--dr-ink-strong);
+  text-align: right;
+  word-break: break-all;
+}
+
+.sj-me-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.sj-theme-row {
+  display: flex;
+  gap: 10px;
+}
+
+.sj-theme-opt {
+  flex: 1;
+  height: 62px;
+  border-radius: 12px;
+  border: 1px solid var(--dr-line);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--dr-ink);
+  background: var(--dr-paper);
+  transition: border-color 0.16s var(--dr-ease), transform 0.16s var(--dr-ease);
+}
+
+.sj-theme-opt:hover {
+  transform: translateY(-1px);
+  border-color: rgba(157, 83, 39, 0.35);
+}
+
+.sj-theme-opt.active {
+  border-color: var(--dr-accent);
+  box-shadow: 0 0 0 3px rgba(157, 83, 39, 0.1);
+}
+
+.sj-theme-opt i {
+  width: 22px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(31, 28, 23, 0.16);
+}
+
+/* ---------- 弹窗 ---------- */
+
+.sj-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(28, 26, 22, 0.42);
+  backdrop-filter: blur(3px);
+  animation: sj-fade 0.16s var(--dr-ease);
+}
+
+@keyframes sj-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.sj-dialog {
+  width: min(560px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 26px 28px 22px;
+  border-radius: 20px;
+  background: var(--dr-paper-raised);
+  box-shadow: var(--dr-shadow-lg);
+  animation: sj-pop 0.2s var(--dr-ease);
+}
+
+@keyframes sj-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+}
+
+.sj-dialog h3 {
+  margin: 0 0 4px;
+  font-family: "Songti SC", Georgia, serif;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--dr-ink-strong);
+}
+
+.sj-dialog .sj-hint {
+  margin: 0 0 20px;
+  font-size: 12.5px;
+  color: var(--dr-ink-muted);
+  line-height: 1.7;
+}
+
+.sj-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 14px;
+}
+
+.sj-form .full {
+  grid-column: 1 / -1;
+}
+
+.sj-form label {
+  display: block;
+  font-size: 12px;
+  color: var(--dr-ink-muted);
+  margin-bottom: 6px;
+}
+
+.sj-form .sj-input,
+.sj-form .sj-select,
+.sj-form textarea {
+  width: 100%;
+}
+
+.sj-form textarea {
+  min-height: 74px;
+  padding: 10px 14px;
+  border: 1px solid var(--dr-line);
+  border-radius: 12px;
+  background: var(--dr-paper-raised);
+  color: var(--dr-ink);
+  font-size: 14px;
+  font-family: inherit;
+  resize: vertical;
+  outline: none;
+}
+
+.sj-form textarea:focus {
+  border-color: rgba(157, 83, 39, 0.45);
+  box-shadow: 0 0 0 4px rgba(157, 83, 39, 0.1);
+}
+
+.sj-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.sj-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sj-chip {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--dr-line);
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--dr-ink);
+  cursor: pointer;
+}
+
+.sj-chip.active {
+  border-color: var(--dr-accent);
+  background: var(--dr-accent-soft);
+  color: var(--dr-accent);
+}
+
+/* AI 设置面板嵌在「我的」里，去掉它自带的最大宽度限制 */
+.sj-ai-wrap {
+  margin-top: 6px;
+}
+
+/* ---------- 滚动条：与主色一致 ---------- */
+
+.sj-scroll::-webkit-scrollbar,
+.sj-dialog::-webkit-scrollbar {
+  width: 10px;
+}
+
+.sj-scroll::-webkit-scrollbar-thumb,
+.sj-dialog::-webkit-scrollbar-thumb {
+  background-color: rgba(157, 83, 39, 0.42);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+
+.sj-scroll::-webkit-scrollbar-thumb:hover,
+.sj-dialog::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(157, 83, 39, 0.62);
+}
+
+@media (max-width: 1080px) {
+  .sj-page {
+    left: 70px;
+  }
+
+  .sj-scroll,
+  .sj-head {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .sj-row {
+    grid-template-columns: 48px minmax(0, 1fr) 96px;
+  }
+
+  .sj-row-col:nth-of-type(2),
+  .sj-row-col:nth-of-type(3) {
+    display: none;
+  }
+}
+
+/* ---------- AI 配置 ---------- */
+
+.sj-ai-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 18px;
+  font-size: 13.5px;
+  cursor: pointer;
+  color: var(--dr-ink-strong);
+}
+
+.sj-ai-switch input {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  accent-color: var(--dr-accent);
+  cursor: pointer;
+}
+
+.sj-ai-switch em {
+  display: block;
+  margin-top: 4px;
+  font-style: normal;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--dr-ink-muted);
+}
+
+.sj-ai-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 14px;
+}
+
+.sj-ai-grid .full {
+  grid-column: 1 / -1;
+}
+
+.sj-ai-grid label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--dr-ink-muted);
+}
+
+.sj-ai-grid .sj-input {
+  width: 100%;
+  min-width: 0;
+}
+
+/* 设置弹窗内嵌时（插件页）留出缩进 */
+.sj-ai {
+  width: 100%;
+}

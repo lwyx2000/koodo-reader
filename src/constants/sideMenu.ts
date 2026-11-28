@@ -1,0 +1,22 @@
+export const sideMenu = [
+  {
+    name: "Ebooks",
+    icon: "single-page",
+    mode: "ebooks",
+  },
+  {
+    name: "Physical Books",
+    icon: "bookshelf",
+    mode: "physical",
+  },
+  {
+    name: "Summary",
+    icon: "grid",
+    mode: "summary",
+  },
+  {
+    name: "Me",
+    icon: "setting",
+    mode: "me",
+  },
+];

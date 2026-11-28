@@ -1,0 +1,90 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getStats, listBooks } from "../../services/libraryApi";
+import type { LibraryStats, ServerBook } from "../../services/libraryApi";
+
+export function useServerBooks(type: "ebook" | "physical" | "all" = "all") {
+  const [books, setBooks] = useState<ServerBook[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState<number>(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const reload = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const data = await listBooks(type);
+        if (!mounted.current) return;
+        setBooks(data);
+        setError("");
+        setUpdatedAt(Date.now());
+      } catch (e) {
+        if (mounted.current) setError((e as any)?.message || "无法连接到书库服务");
+      } finally {
+        if (mounted.current) setLoading(false);
+      }
+    },
+    [type]
+  );
+
+  useEffect(() => {
+    reload(false);
+  }, [reload]);
+
+  return { books, loading, error, reload, setBooks, updatedAt };
+}
+
+export function useStats() {
+  const [stats, setStats] = useState<LibraryStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const reload = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const data = await getStats();
+      setStats(data);
+      setError("");
+    } catch (e) {
+      setError((e as any)?.message || "无法读取统计数据");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    reload(false);
+    const timer = setInterval(() => reload(true), 30000);
+    return () => clearInterval(timer);
+  }, [reload]);
+
+  return { stats, loading, error, reload };
+}
+
+export function matches(book: ServerBook, query: string) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [
+    book.title,
+    book.author,
+    book.publisher,
+    book.isbn,
+    book.year,
+    ...(book.tags || []),
+  ]
+    .filter(Boolean)
+    .some((v) => String(v).toLowerCase().includes(q));
+}
+
+export function coverLetter(title: string) {
+  const clean = (title || "").trim().replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "");
+  if (!clean) return "书";
+  return clean.slice(0, 1).toUpperCase();
+}

@@ -1,17 +1,17 @@
-import BookList from "../containers/lists/bookList";
-import DeletedBookList from "../containers/lists/deletedBookList";
-import NoteList from "../containers/lists/noteList";
-import DigestList from "../containers/lists/digestList";
-import EmptyPage from "../containers/emptyPage";
+import EbookPage from "../containers/library/EbookPage";
+import PhysicalPage from "../containers/library/PhysicalPage";
+import StatsPage from "../containers/library/StatsPage";
+import MePage from "../containers/library/MePage";
 import LoadingPage from "../containers/loadingPage";
 
+// 与手机 App 一一对应：电子书 / 实体书 / 汇总 / 我的。
+// /manager/home 与 /manager/empty 是原项目的入口，统一指向电子书，避免旧跳转落空。
 export const routes = [
-  { path: "/manager/empty", component: EmptyPage },
+  { path: "/manager/ebooks", component: EbookPage },
+  { path: "/manager/physical", component: PhysicalPage },
+  { path: "/manager/summary", component: StatsPage },
+  { path: "/manager/me", component: MePage },
+  { path: "/manager/home", component: EbookPage },
+  { path: "/manager/empty", component: EbookPage },
   { path: "/manager/loading", component: LoadingPage },
-  { path: "/manager/note", component: NoteList },
-  { path: "/manager/digest", component: DigestList },
-  { path: "/manager/home", component: BookList },
-  { path: "/manager/shelf", component: BookList },
-  { path: "/manager/favorite", component: BookList },
-  { path: "/manager/trash", component: DeletedBookList },
 ];

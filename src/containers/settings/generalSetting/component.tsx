@@ -16,7 +16,6 @@ import { openExternalUrl } from "../../../utils/common";
 import { getStorageLocation } from "../../../utils/common";
 import { ConfigService } from "../../../assets/lib/kookit-extra-browser.min";
 import DatabaseService from "../../../utils/storage/databaseService";
-import MobileAppSetting from "../../../components/settings/MobileAppSetting";
 
 declare var window: any;
 class GeneralSetting extends React.Component<
@@ -266,7 +265,6 @@ class GeneralSetting extends React.Component<
   render() {
     return (
       <>
-        <MobileAppSetting />
         {this.renderSwitchOption(generalSettingList)}
 
         {isElectron && (

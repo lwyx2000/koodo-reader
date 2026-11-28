@@ -189,3 +189,70 @@
 .icon-idea {
   font-size: 20px;
 }
+
+/* ---------- 拾卷 品牌区（替代原 logo 图片） ---------- */
+
+.sj-brand {
+  position: absolute;
+  top: 26px;
+  left: 56px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sj-brand.mini {
+  left: 8px;
+  top: 60px;
+  gap: 0;
+}
+
+.sj-brand-mark {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  background: linear-gradient(140deg, #9d5327, #7a4a28 70%, #4a3d2e);
+  color: #f6f1e6;
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 19px;
+  line-height: 1;
+  box-shadow: 0 6px 16px rgba(122, 74, 40, 0.32);
+}
+
+.sj-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--dr-ink-strong);
+}
+
+.sj-brand-text em {
+  font-style: normal;
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  opacity: 0.45;
+  margin-top: 2px;
+}
+
+.sj-side-note {
+  position: absolute;
+  bottom: 26px;
+  left: 24px;
+  right: 12px;
+  font-size: 11.5px;
+  line-height: 1.9;
+  color: var(--dr-ink-muted);
+  opacity: 0.72;
+}

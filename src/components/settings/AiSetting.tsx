@@ -1,5 +1,4 @@
 import React from "react";
-import { Trans } from "react-i18next";
 import toast from "react-hot-toast";
 import {
   getLocalAiConfig,
@@ -20,9 +19,8 @@ interface State {
   saving: boolean;
 }
 
-// AI provider settings shown at the top of the Plugins tab.
-// API key is posted to our own backend and kept in a host file (mode 0600),
-// never in browser localStorage and never exposed back to the page.
+// AI 服务配置：任意 OpenAI 兼容接口（DeepSeek、通义、Ollama…）。
+// 密钥提交到自家后端并保存在宿主文件（0600），不写浏览器、不回显给页面。
 export default class AiSetting extends React.Component<{}, State> {
   state: State = {
     enabled: false,
@@ -47,14 +45,14 @@ export default class AiSetting extends React.Component<{}, State> {
         });
       })
       .catch(() => {
-        // Backend may be an older image without AI routes; keep form usable.
+        // 后端镜像较旧时没有 AI 路由，保持表单可用即可
       });
   }
 
   handleSave = async () => {
     const { baseUrl, apiKey, model, enabled } = this.state;
     if (!baseUrl || !model || (!apiKey && !this.state.apiKeyMasked)) {
-      toast.error("Base URL, API key and model are required");
+      toast.error("接口地址、密钥、模型都要填写");
       return;
     }
     this.setState({ saving: true });
@@ -66,10 +64,10 @@ export default class AiSetting extends React.Component<{}, State> {
         apiKeyMasked: c.apiKeyMasked,
         updatedAt: c.updatedAt,
       });
-      toast.success("AI settings saved");
+      toast.success("AI 配置已保存");
     } catch (e) {
       this.setState({ saving: false });
-      toast.error(e?.response?.data?.error || "Save failed");
+      toast.error((e as any)?.response?.data?.error || "保存失败");
     }
   };
 
@@ -79,13 +77,13 @@ export default class AiSetting extends React.Component<{}, State> {
       const r = await pingLocalAi();
       this.setState({ testing: false });
       if (r.ok) {
-        toast.success("AI connection OK");
+        toast.success("AI 接口连通");
       } else {
-        toast.error(r.detail || r.error || "Connection failed");
+        toast.error(r.detail || r.error || "连接失败");
       }
     } catch (e) {
       this.setState({ testing: false });
-      toast.error(e?.message || "Connection failed");
+      toast.error((e as any)?.message || "连接失败");
     }
   };
 
@@ -100,81 +98,81 @@ export default class AiSetting extends React.Component<{}, State> {
         apiKeyMasked: "",
         updatedAt: "",
       });
-      toast.success("AI settings cleared");
+      toast.success("已清除 AI 配置");
     } catch (e) {
-      toast.error("Clear failed");
+      toast.error("清除失败");
     }
   };
 
   render() {
     const s = this.state;
-    const inputStyle: React.CSSProperties = {
-      width: "calc(100% - 20px)",
-      padding: "6px 8px",
-      margin: "4px 0",
-      border: "1px solid #ddd",
-      borderRadius: 4,
-      boxSizing: "border-box",
-    };
-    const btnStyle: React.CSSProperties = {
-      padding: "5px 10px",
-      marginRight: 6,
-      cursor: "pointer",
-      border: "1px solid #ddd",
-      borderRadius: 4,
-      background: "#fff",
-    };
     return (
-      <div style={{ marginBottom: 20, borderBottom: "1px solid #eee", paddingBottom: 14 }}>
-        <div className="setting-dialog-new-title" style={{ marginBottom: 6 }}>
-          <Trans>AI service (self-hosted / OpenAI-compatible)</Trans>
-        </div>
-        <div style={{ fontSize: 12, opacity: 0.7, marginBottom: 8 }}>
-          {s.enabled ? "AI features use this endpoint." : "AI features use Koodo official service."}
-          {s.updatedAt ? " Updated: " + new Date(s.updatedAt).toLocaleString() : ""}
-        </div>
-
-        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+      <div className="sj-ai">
+        <label className="sj-ai-switch">
           <input
             type="checkbox"
             checked={s.enabled}
             onChange={(e) => this.setState({ enabled: e.target.checked })}
           />
-          <Trans>Use my AI provider for dictionary / translation / assistant</Trans>
+          <span>
+            启用自定义 AI
+            <em>
+              {s.enabled
+                ? "划词翻译、AI 词典与助手都走下面的接口"
+                : "关闭时使用内置服务"}
+              {s.updatedAt
+                ? ` · 上次保存 ${new Date(s.updatedAt).toLocaleString()}`
+                : ""}
+            </em>
+          </span>
         </label>
 
-        <div style={{ fontSize: 12, marginTop: 6 }}>Base URL</div>
-        <input
-          style={inputStyle}
-          placeholder="https://api.openai.com/v1"
-          value={s.baseUrl}
-          onChange={(e) => this.setState({ baseUrl: e.target.value })}
-        />
-        <div style={{ fontSize: 12 }}>API Key</div>
-        <input
-          style={inputStyle}
-          type="password"
-          placeholder={s.apiKeyMasked ? "Saved: " + s.apiKeyMasked + " (leave empty to keep)" : "sk-..."}
-          value={s.apiKey}
-          onChange={(e) => this.setState({ apiKey: e.target.value })}
-        />
-        <div style={{ fontSize: 12 }}>Model</div>
-        <input
-          style={inputStyle}
-          placeholder="gpt-4o-mini / deepseek-chat / qwen-plus"
-          value={s.model}
-          onChange={(e) => this.setState({ model: e.target.value })}
-        />
+        <div className="sj-ai-grid">
+          <div className="full">
+            <label>接口地址</label>
+            <input
+              className="sj-input"
+              placeholder="https://api.deepseek.com/v1"
+              spellCheck={false}
+              value={s.baseUrl}
+              onChange={(e) => this.setState({ baseUrl: e.target.value })}
+            />
+          </div>
+          <div>
+            <label>密钥 API Key</label>
+            <input
+              className="sj-input"
+              type="password"
+              placeholder={
+                s.apiKeyMasked
+                  ? `已保存 ${s.apiKeyMasked}，留空则不修改`
+                  : "sk-..."
+              }
+              value={s.apiKey}
+              onChange={(e) => this.setState({ apiKey: e.target.value })}
+            />
+          </div>
+          <div>
+            <label>模型</label>
+            <input
+              className="sj-input"
+              placeholder="deepseek-chat / qwen-plus / gpt-4o-mini"
+              spellCheck={false}
+              value={s.model}
+              onChange={(e) => this.setState({ model: e.target.value })}
+            />
+          </div>
+        </div>
 
-        <div style={{ marginTop: 8 }}>
-          <button style={btnStyle} onClick={this.handleSave} disabled={s.saving}>
-            {s.saving ? "Saving..." : "Save"}
+        <div className="sj-me-actions" style={{ marginTop: 14 }}>
+          <button className="sj-btn primary" onClick={this.handleSave} disabled={s.saving}>
+            {s.saving ? "保存中…" : "保存配置"}
           </button>
-          <button style={btnStyle} onClick={this.handleTest} disabled={s.testing}>
-            {s.testing ? "Testing..." : "Test connection"}
+          <button className="sj-btn" onClick={this.handleTest} disabled={s.testing}>
+            {s.testing ? "测试中…" : "测试连接"}
           </button>
-          <button style={btnStyle} onClick={this.handleClear}>
-            Clear
+          <button className="sj-btn ghost" onClick={this.handleClear}>
+            清除
           </button>
         </div>
       </div>

@@ -178,7 +178,7 @@ body .import-from-local:hover {
 }
 
 .empty-page-info-container::before {
-  content: "KOODO READER";
+  content: "拾卷 · SHIJUAN";
   display: block;
   margin-bottom: 14px;
   font-size: 11px;
@@ -344,11 +344,12 @@ body .import-from-local:hover {
 
 * {
   scrollbar-width: thin;
+  scrollbar-color: rgba(157, 83, 39, 0.5) transparent;
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-track {
@@ -356,14 +357,19 @@ body .import-from-local:hover {
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: rgba(31, 28, 23, 0.22);
+  background-color: rgba(157, 83, 39, 0.38);
   border: 2px solid transparent;
   border-radius: 999px;
   background-clip: content-box;
+  transition: background-color 0.18s var(--dr-ease);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(31, 28, 23, 0.34);
+  background-color: rgba(157, 83, 39, 0.62);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* ---------- Motion / responsive ---------- */
@@ -484,3 +490,40 @@ html.skin-light .empty-page-container {
   );
 }
 
+
+/* ---------- 阅读页常驻返回入口 ---------- */
+
+.sj-reader-back {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 12px 0 8px;
+  border-radius: 999px;
+  background: rgba(253, 250, 243, 0.86);
+  border: 1px solid rgba(157, 83, 39, 0.18);
+  color: var(--dr-accent);
+  font-size: 13px;
+  text-decoration: none;
+  opacity: 0.5;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: opacity 0.18s var(--dr-ease), transform 0.18s var(--dr-ease),
+    box-shadow 0.18s var(--dr-ease);
+}
+
+.sj-reader-back:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(58, 44, 26, 0.16);
+}
+
+html.skin-night .sj-reader-back {
+  background: rgba(30, 27, 23, 0.82);
+  border-color: rgba(246, 241, 230, 0.16);
+  color: #e6c9a8;
+}

@@ -1,0 +1,207 @@
+// 书库服务（8102）客户端 —— PC 端与 App 共用同一份书库数据。
+// 数据源：http://<host>:8102/api，允许跨域，因此无需 nginx 代理。
+
+const CONFIG_KEY = "sj_library_api";
+
+export interface ServerBook {
+  id: string;
+  type: "ebook" | "physical";
+  title: string;
+  author?: string | null;
+  publisher?: string | null;
+  isbn?: string | null;
+  year?: string | number | null;
+  pages?: number | null;
+  cover_url?: string | null;
+  summary?: string | null;
+  filename?: string | null;
+  filesize?: number | null;
+  status?: string | null;
+  tags?: string[];
+  note?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  deleted?: boolean;
+}
+
+export interface LibraryStats {
+  total: number;
+  ebook: number;
+  physical: number;
+  reading: number;
+  byType: Record<string, number>;
+  byStatus: Record<string, number>;
+  byTag: Record<string, number>;
+  monthly: { month: string; count: number }[];
+  recent7: number;
+  recent30: number;
+  totalBytes: number;
+  ebookBytes: number;
+  ebookWithFile: number;
+  withIsbn: number;
+  withCover: number;
+  generatedAt?: string;
+}
+
+function guessDefaultBase() {
+  const host =
+    typeof window !== "undefined" ? window.location.hostname : "localhost";
+  if (!host || host === "localhost" || host === "127.0.0.1") {
+    return "http://192.168.3.53:8102/api";
+  }
+  return `${window.location.protocol}//${host}:8102/api`;
+}
+
+export function getApiBase(): string {
+  try {
+    const saved = localStorage.getItem(CONFIG_KEY);
+    if (saved) return saved.replace(/\/+$/, "");
+  } catch (e) {
+    // localStorage 不可用时退回默认值
+  }
+  return guessDefaultBase();
+}
+
+export function setApiBase(base: string) {
+  const value = (base || "").trim().replace(/\/+$/, "");
+  try {
+    if (value) localStorage.setItem(CONFIG_KEY, value);
+    else localStorage.removeItem(CONFIG_KEY);
+  } catch (e) {
+    // ignore
+  }
+}
+
+export function resetApiBase() {
+  try {
+    localStorage.removeItem(CONFIG_KEY);
+  } catch (e) {
+    // ignore
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  const body: any = init ? init.body : undefined;
+  if (body && typeof body === "string") {
+    headers["Content-Type"] = "application/json";
+  }
+  Object.assign(headers, (init && (init.headers as any)) || {});
+  const res = await fetch(getApiBase() + path, { ...init, headers });
+  if (!res.ok) {
+    throw new Error(`请求失败 ${res.status}`);
+  }
+  const text = await res.text();
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+export async function listBooks(type?: "ebook" | "physical" | "all") {
+  const data = await request<{ books: ServerBook[] }>(
+    `/books?type=${type || "all"}`
+  );
+  const books = (data.books || []).filter((b) => !b.deleted);
+  return books.sort((a, b) =>
+    (b.updated_at || "").localeCompare(a.updated_at || "")
+  );
+}
+
+export function getStats() {
+  return request<LibraryStats>("/stats");
+}
+
+export function saveBook(book: Partial<ServerBook>) {
+  return request<{ applied: string[] }>("/books", {
+    method: "POST",
+    body: JSON.stringify(book),
+  });
+}
+
+export function deleteBook(id: string) {
+  return request<{ id: string }>(`/books/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function lookupIsbn(isbn: string) {
+  return request<Partial<ServerBook> & { error?: string }>(
+    `/isbn/${encodeURIComponent(isbn)}`
+  );
+}
+
+export function health() {
+  return request<{ ok?: boolean; status?: string; time?: string; books?: number }>(
+    "/health"
+  );
+}
+
+export interface AppVersion {
+  version: string;
+  versionCode?: number;
+  notes?: string[];
+  size?: number;
+  available?: boolean;
+  downloadUrl?: string;
+  builtAt?: string;
+}
+
+export function getAppVersion() {
+  return request<AppVersion>("/app/version");
+}
+
+export async function uploadEbook(file: File): Promise<ServerBook> {
+  const safe = file.name.replace(/[^\w.\u4e00-\u9fa5-]/g, "_");
+  const filename = `${Date.now()}-${safe}`;
+  const res = await fetch(
+    `${getApiBase()}/upload/${encodeURIComponent(filename)}`,
+    { method: "POST", body: file }
+  );
+  if (!res.ok) throw new Error(`上传失败 ${res.status}`);
+  const title = file.name.replace(/\.[^.]+$/, "");
+  const book: Partial<ServerBook> = {
+    id: `file-${Date.now()}`,
+    type: "ebook",
+    title,
+    filename,
+    filesize: file.size,
+    status: "",
+    tags: [],
+    note: "",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  await saveBook(book);
+  return book as ServerBook;
+}
+
+export function absoluteUrl(pathOrUrl?: string | null) {
+  if (!pathOrUrl) return "";
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  const origin = getApiBase().replace(/\/api$/, "");
+  return origin + (pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`);
+}
+
+export function bookFileUrl(book: ServerBook) {
+  if (!book.filename) return "";
+  return `${getApiBase()}/files/${encodeURIComponent(book.filename)}`;
+}
+
+export function bookCoverUrl(book: ServerBook) {
+  return book.cover_url ? absoluteUrl(book.cover_url) : "";
+}
+
+export function appDownloadUrl(info?: AppVersion) {
+  if (info && info.downloadUrl) return absoluteUrl(info.downloadUrl);
+  return absoluteUrl("/download/book-library-debug.apk");
+}
+
+export function formatSize(bytes?: number | null) {
+  if (!bytes || bytes <= 0) return "—";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i += 1;
+  }
+  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[i]}`;
+}

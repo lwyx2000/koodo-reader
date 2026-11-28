@@ -226,6 +226,19 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
     return (
       <div className="viewer">
         <Tooltip id="my-tooltip" style={{ zIndex: 25 }} />
+        {/* 拾卷：阅读页不依赖悬浮工具条，常驻一个返回书库的入口 */}
+        <a className="sj-reader-back" href="#/manager/ebooks" title="返回书库">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M15 5 8 12l7 7"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>书库</span>
+        </a>
         {ConfigService.getReaderConfig("isHidePageButton") !== "yes" && (
           <>
             <div

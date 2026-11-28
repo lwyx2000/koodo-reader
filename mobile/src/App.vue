@@ -344,7 +344,7 @@ onBeforeUnmount(() => {
             </svg>
           </div>
           <div class="brand-text">
-            <h1>书籍管理库</h1>
+            <h1>拾卷</h1>
             <span class="brand-sub">{{ status || (syncing ? '正在同步…' : online ? '已连接后端' : '个人藏书 · 阅读管理') }}</span>
           </div>
         </div>

@@ -19,8 +19,6 @@ import { loadFontData, openExternalUrl } from "../../../utils/common";
 import { getStorageLocation, reloadManager } from "../../../utils/common";
 import { ConfigService } from "../../../assets/lib/kookit-extra-browser.min";
 import GeneralSetting from "../../../containers/settings/generalSetting";
-import SyncSetting from "../../../containers/settings/syncSetting";
-import AccountSetting from "../../../containers/settings/accountSetting";
 import PluginSetting from "../../../containers/settings/pluginSetting";
 declare var window: any;
 class SettingDialog extends React.Component<
@@ -327,36 +325,6 @@ class SettingDialog extends React.Component<
             >
               <Trans>Plugins</Trans>
             </span>
-            <span
-              className="book-bookmark-title"
-              style={
-                this.props.settingMode === "sync"
-                  ? {
-                      fontWeight: "bold",
-                      borderBottom: "2px solid",
-                      lineHeight: "20px",
-                    }
-                  : { opacity: 0.5, lineHeight: "20px" }
-              }
-              onClick={() => {
-                this.props.handleSettingMode("sync");
-              }}
-            >
-              <Trans>Sync and backup</Trans>
-            </span>
-            <span
-              className="book-bookmark-title"
-              style={
-                this.props.settingMode === "account"
-                  ? { fontWeight: "bold", borderBottom: "2px solid" }
-                  : { opacity: 0.5 }
-              }
-              onClick={() => {
-                this.props.handleSettingMode("account");
-              }}
-            >
-              <Trans>Account</Trans>
-            </span>
           </div>
         </div>
         <div
@@ -467,10 +435,6 @@ class SettingDialog extends React.Component<
                 </select>
               </div>
             </>
-          ) : this.props.settingMode === "sync" ? (
-            <SyncSetting />
-          ) : this.props.settingMode === "account" ? (
-            <AccountSetting />
           ) : (
             <PluginSetting />
           )}

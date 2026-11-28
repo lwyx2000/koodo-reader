@@ -583,5 +583,9 @@
   "Tag": "标签",
   "All": "全部",
   "Server": "服务器",
-  "Limit": "数量"
+  "Limit": "数量",
+  "Ebooks": "电子书",
+  "Physical Books": "实体书",
+  "Summary": "汇总",
+  "Me": "我的"
 }

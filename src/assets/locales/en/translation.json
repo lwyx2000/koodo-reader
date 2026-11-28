@@ -540,5 +540,9 @@
   "Tag": "Tag",
   "All": "All",
   "Server": "Server",
-  "Limit": "Limit"
+  "Limit": "Limit",
+  "Ebooks": "Ebooks",
+  "Physical Books": "Physical Books",
+  "Summary": "Summary",
+  "Me": "Me"
 }

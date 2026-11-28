@@ -182,19 +182,15 @@ class Manager extends React.Component<ManagerProps, ManagerState> {
         {this.props.isOpenFeedbackDialog && <FeedbackDialog />}{" "}
         {this.props.isSettingOpen && <SettingDialog />}
         {this.props.isDetailDialog && <DetailDialog />}
-        {(!books || books.length === 0) && this.state.totalBooks ? (
-          <Redirect to="/manager/loading" />
-        ) : (
-          <Switch>
-            {routes.map((ele) => (
-              <Route
-                render={() => <ele.component />}
-                key={ele.path}
-                path={ele.path}
-              />
-            ))}
-          </Switch>
-        )}
+        <Switch>
+          {routes.map((ele) => (
+            <Route
+              render={() => <ele.component />}
+              key={ele.path}
+              path={ele.path}
+            />
+          ))}
+        </Switch>
       </div>
     );
   }
