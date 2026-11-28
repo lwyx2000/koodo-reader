@@ -1,11 +1,12 @@
 {
   "name": "shijuan-mobile",
-  "version": "1.5.0",
-  "androidVersionCode": 6,
+  "version": "1.5.1",
+  "androidVersionCode": 7,
   "androidReleaseNotes": [
-    "应用更名为「拾卷」",
-    "与电脑端统一的书库结构：电子书 / 实体书 / 汇总 / 我的",
-    "扫码、搜索、下拉刷新与自动同步保持可用"
+    "新图标：赭石方印「拾」，与电脑端侧边栏一致",
+    "阅读进度跨端同步，书卡上显示读到多少",
+    "标签与状态筛选，可一键筛出正在读",
+    "批量补封面后 App 也能看到新封面"
   ],
   "private": true,
   "type": "module",
