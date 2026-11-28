@@ -28,7 +28,10 @@ const uploads = ref(0)
 const autoSync = ref(localStorage.getItem('booklib.autoSync') !== 'off')
 const bookCache = ref({ count: 0, bytes: 0 })
 const server = ref(null)
+const storageFrom = ref('')
 const storage = computed(() => server.value?.storage || {})
+/** 这些路径属于哪台服务器：记下真正取到数据的地址，避免和本机目录混淆 */
+const serverHost = computed(() => (storageFrom.value || base.value || '').replace(/^https?:\/\//, '').replace(/\/+$/, ''))
 
 /* 提示统一从顶部弹出：页面很长时底部提示经常看不到 */
 let toastTimer = null
@@ -189,6 +192,7 @@ onMounted(async () => {
   if (infoNow) info.value = infoNow
   try {
     server.value = await api.info()
+    storageFrom.value = getBase()
   } catch (e) {
     /* 老版本服务端没有 storage 字段，保持空即可 */
   }
@@ -219,22 +223,34 @@ onMounted(async () => {
       <div class="me-stat"><b>{{ formatSize(totalBytes) }}</b><span>电子书容量</span></div>
     </div>
 
-    <h3>存储位置</h3>
+    <h3>服务器存储位置</h3>
     <div class="me-card">
       <button class="me-row path-row" @click="copyPath(storage.dataDir)">
-        <span>电子书文件</span>
-        <span class="me-value path">{{ storage.dataDir || '未提供' }}</span>
+        <span>电子书目录</span>
+        <span class="me-value path">{{ storage.dataDir || '未上报' }}</span>
       </button>
       <button class="me-row path-row" @click="copyPath(storage.metaDir)">
         <span>书库数据</span>
-        <span class="me-value path">{{ storage.metaDir || '未提供' }}</span>
+        <span class="me-value path">{{ storage.metaDir || '未上报' }}</span>
       </button>
       <button class="me-row path-row" @click="copyPath(storage.db)">
-        <span>数据库</span>
-        <span class="me-value path">{{ storage.db || '未提供' }}</span>
+        <span>数据库文件</span>
+        <span class="me-value path">{{ storage.db || '未上报' }}</span>
+      </button>
+      <button class="me-row path-row" @click="copyPath(storage.apk)">
+        <span>安装包目录</span>
+        <span class="me-value path">{{ storage.apk || '未上报' }}</span>
       </button>
       <p class="muted" style="margin: 8px 0 0">
-        文件和数据都在宿主机上（书库服务挂载的目录），手机里只保留离线副本。点一行可复制路径。
+        <template v-if="storage.dataDir">
+          以上是书库服务所在服务器<template v-if="serverHost">（{{ serverHost }}）</template>上的真实路径，手机里只保留离线副本。点一行可复制。
+        </template>
+        <template v-else>
+          书库服务没有上报存储路径，多半是服务器上的服务版本较旧，更新后这里就会显示宿主机目录。
+        </template>
+      </p>
+      <p v-if="storage.dataDir && !storage.onHost" class="muted" style="margin: 4px 0 0">
+        未检测到宿主目录映射，显示的是服务进程内的路径。
       </p>
     </div>
 

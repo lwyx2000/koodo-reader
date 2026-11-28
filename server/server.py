@@ -33,6 +33,48 @@ os.makedirs(META_DIR, exist_ok=True)
 os.makedirs(COVER_DIR, exist_ok=True)
 
 DB_PATH = os.path.join(META_DIR, "library.db")
+
+
+def _mount_host_path(path):
+    """容器内路径 → 宿主机真实路径。
+
+    bind mount 在 /proc/self/mountinfo 里长这样：
+        1234 1200 0:50 /mnt/mydatac/ebook /data rw,...
+    第 4 段是宿主机路径（root），第 5 段是容器内挂载点。取最长匹配的前缀，
+    再把剩余部分拼回去；不是挂载点（root 为 /）就返回 None。
+    """
+    try:
+        real = os.path.abspath(path)
+        with open("/proc/self/mountinfo", "r", encoding="utf-8", errors="replace") as fp:
+            lines = fp.readlines()
+    except OSError:
+        return None
+    best = None
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        root, mount_point = parts[3], parts[4]
+        if real == mount_point or real.startswith(mount_point.rstrip("/") + "/"):
+            if best is None or len(mount_point) > len(best[1]):
+                best = (root, mount_point)
+    if not best:
+        return None
+    root, mount_point = best
+    if root in ("", "/"):
+        return None
+    rest = real[len(mount_point):].lstrip("/")
+    return os.path.join(root.rstrip("/"), rest) if rest else root
+
+
+def host_path(base_dir, env_key, rel=""):
+    """展示给用户的服务端路径。
+
+    优先级：compose 里显式声明的宿主机目录（最可靠）>
+    bind mount 反查（root 有时只是设备内相对路径，仅作兜底）> 容器内绝对路径。
+    """
+    root = os.environ.get(env_key) or _mount_host_path(base_dir) or os.path.abspath(base_dir)
+    return os.path.join(root, rel) if rel else root
 APK_DIR = os.environ.get("APK_DIR", os.path.join(META_DIR, "apk"))
 APK_FILENAME = "book-library-debug.apk"
 APP_VERSION_FILE = os.path.join(APK_DIR, "version.json")
@@ -767,13 +809,26 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api":
             return send_json(self, 200, {
                 "name": "book-library-api",
-                # App「我的」页要告诉用户书和数据到底放在宿主机的哪个目录
+                # App「我的」页要告诉用户书和数据到底放在宿主机的哪个目录。
+                # 容器里看到的是 /data、/meta，这里换成宿主机 bind mount 的真实路径，
+                # 用户 ssh 上去照着找得到文件。
                 "storage": {
-                    "dataDir": os.path.abspath(DATA_DIR),
-                    "metaDir": os.path.abspath(META_DIR),
-                    "db": os.path.abspath(DB_PATH),
-                    "covers": os.path.abspath(COVER_DIR),
-                    "apk": os.path.abspath(APK_DIR),
+                    "dataDir": host_path(DATA_DIR, "DATA_DIR_HOST"),
+                    "metaDir": host_path(META_DIR, "META_DIR_HOST"),
+                    "db": host_path(META_DIR, "META_DIR_HOST", "library.db"),
+                    "covers": host_path(META_DIR, "META_DIR_HOST", "covers"),
+                    "apk": host_path(APK_DIR, "APK_DIR_HOST"),
+                    "onHost": bool(
+                        os.environ.get("DATA_DIR_HOST")
+                        or os.environ.get("META_DIR_HOST")
+                        or _mount_host_path(DATA_DIR)
+                    ),
+                    "container": {
+                        "dataDir": os.path.abspath(DATA_DIR),
+                        "metaDir": os.path.abspath(META_DIR),
+                        "db": os.path.abspath(DB_PATH),
+                        "apk": os.path.abspath(APK_DIR),
+                    },
                 },
                 "docs": [
                     "/api/health", "/api/stats", "/api/app/version",

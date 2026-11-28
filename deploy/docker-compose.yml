@@ -16,6 +16,11 @@ services:
       META_DIR: /meta
       APK_DIR: /apk
       PORT: "8102"
+      # 容器内看到的是 /data、/meta，App「我的」要显示这些宿主机真实目录。
+      # 改了下面的 volumes 映射，这里也要一起改，否则 App 里显示的路径会是旧的。
+      DATA_DIR_HOST: /mnt/mydatac/ebook
+      META_DIR_HOST: /mnt/mydatac/book-library-meta
+      APK_DIR_HOST: /mnt/mydatac/book-library-apk
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8102/api/health',timeout=3)"]
       interval: 30s
