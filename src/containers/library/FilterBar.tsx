@@ -1,7 +1,8 @@
 import React, { useMemo } from "react";
 import type { ServerBook } from "../../services/libraryApi";
 
-export const STATUS_OPTIONS = ["在读", "想读", "已读"];
+/** 状态展示顺序；「在读」永远排在第一位，且没有数据时也保留入口 */
+export const STATUS_OPTIONS = ["在读", "想读", "已读", "未读过"];
 
 interface Props {
   books: ServerBook[];
@@ -42,11 +43,17 @@ export default function FilterBar({
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
   }, [books]);
 
-  const statuses = STATUS_OPTIONS.filter((s) => (statusCount.get(s) || 0) > 0);
+  // 已知状态按固定顺序排前面，数据里出现的其它写法（如「已读完」）追加在后面
+  const known = STATUS_OPTIONS.filter((s) => statusCount.has(s));
+  const extra = [...statusCount.keys()].filter(
+    (s) => !STATUS_OPTIONS.includes(s) && s !== "未标记"
+  );
+  // 「在读」即使 0 本也保留，方便随时切到”正在读”这一档
+  const statuses = known.includes("在读") ? [...known, ...extra] : ["在读", ...known, ...extra];
   const untagged = statusCount.get("未标记") || 0;
   const hasFilter = !!status || !!tag;
 
-  if (!statuses.length && !untagged && !tags.length) return null;
+  if (!books.length) return null;
 
   return (
     <div className="sj-filters">

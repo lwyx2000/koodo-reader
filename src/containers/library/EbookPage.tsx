@@ -132,13 +132,17 @@ export default function EbookPage() {
     }
   };
 
+  const readingCount = books.filter((b) => b.status === "在读").length;
+
   return (
     <PageShell
       title="电子书"
       sub={
         <>
           <i className={error ? "sj-dot off" : "sj-dot on"} />
-          {error ? "书库未连接" : `共 ${books.length} 本`}
+          {error
+            ? "书库未连接"
+            : `共 ${books.length} 本 · 正在读 ${readingCount}`}
         </>
       }
       actions={
@@ -284,7 +288,7 @@ export default function EbookPage() {
               onClick={() => setDetail(book)}
               onDoubleClick={() => handleRead(book)}
             >
-              <div className="sj-cover">
+              <div className={book.status === "在读" ? "sj-cover is-reading" : "sj-cover"}>
                 {bookCoverUrl(book) ? (
                   <img
                     src={bookCoverUrl(book)}
@@ -295,6 +299,9 @@ export default function EbookPage() {
                   />
                 ) : null}
                 <div className="sj-cover-fallback">{coverLetter(book.title)}</div>
+                {book.status === "在读" ? (
+                  <span className="sj-cover-flag">正在读</span>
+                ) : null}
                 <div className="sj-card-actions">
                   <button
                     className="sj-btn"
@@ -317,7 +324,13 @@ export default function EbookPage() {
                   </span>
                 ) : null}
                 {book.status ? (
-                  <span className="sj-badge">{book.status}</span>
+                  <span
+                    className={
+                      book.status === "在读" ? "sj-badge live" : "sj-badge"
+                    }
+                  >
+                    {book.status}
+                  </span>
                 ) : null}
                 <span>{formatSize(book.filesize)}</span>
               </div>
@@ -362,6 +375,7 @@ export default function EbookPage() {
           book={detail}
           onClose={() => setDetail(null)}
           onChanged={() => reload(true)}
+          onUpdated={() => reload(true)}
           onEdit={(b) => {
             setDetail(null);
             setEditing(b);

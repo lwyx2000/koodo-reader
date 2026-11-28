@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import PageShell from "./PageShell";
 import BookDialog from "./BookDialog";
+import BookDetail from "./BookDetail";
 import FilterBar, { applyFilters } from "./FilterBar";
 import { useServerBooks, matches, coverLetter } from "./hooks";
 import type { ServerBook } from "../../services/libraryApi";
@@ -16,6 +17,7 @@ export default function PhysicalPage() {
   const [status, setStatus] = useState("");
   const [tag, setTag] = useState("");
   const [editing, setEditing] = useState<ServerBook | null>(null);
+  const [detail, setDetail] = useState<ServerBook | null>(null);
   const [adding, setAdding] = useState(false);
 
   const list = useMemo(() => {
@@ -49,6 +51,7 @@ export default function PhysicalPage() {
   };
 
   const withIsbn = books.filter((b) => !!b.isbn).length;
+  const readingCount = books.filter((b) => b.status === "在读").length;
   const readCount = books.filter((b) => b.status === "已读").length;
 
   return (
@@ -59,7 +62,7 @@ export default function PhysicalPage() {
           <i className={error ? "sj-dot off" : "sj-dot on"} />
           {error
             ? "书库未连接"
-            : `共 ${books.length} 本 · 已读 ${readCount} · 有 ISBN ${withIsbn}`}
+            : `共 ${books.length} 本 · 正在读 ${readingCount} · 已读 ${readCount} · 有 ISBN ${withIsbn}`}
         </>
       }
       actions={
@@ -150,10 +153,18 @@ export default function PhysicalPage() {
               <path d="M8 8h7M8 11.5h5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
           </div>
-          <h3>{filtering ? "没有匹配的实体书" : "还没有录入实体书"}</h3>
+          <h3>
+            {filtering
+              ? status === "在读" && !query && !tag
+                ? "还没有标记为正在读的实体书"
+                : "没有匹配的实体书"
+              : "还没有录入实体书"}
+          </h3>
           <p>
             {filtering
-              ? "换个关键词，或清空状态 / 标签筛选试试。"
+              ? status === "在读" && !query && !tag
+                ? "在书库里点开一本书，把它标记成「在读」，下次就能从这里接着看。"
+                : "换个关键词，或清空状态 / 标签筛选试试。"
               : "输入书背的 ISBN 就能自动带出书名、作者、出版社；也可以用手机 App 扫码入库，两边数据是同一份。"}
           </p>
           {!filtering && (
@@ -167,26 +178,74 @@ export default function PhysicalPage() {
           )}
         </div>
       ) : (
-        <div className="sj-rows">
-          {list.map((book) => (
-            <div className="sj-row" key={book.id}>
-              <div className="sj-row-cover">
-                {bookCoverUrl(book) ? (
-                  <img src={bookCoverUrl(book)} alt={book.title} />
-                ) : (
-                  coverLetter(book.title)
-                )}
-              </div>
-              <div className="sj-row-main">
-                <div className="sj-row-title">{book.title}</div>
-                <div className="sj-row-sub">
-                  {[book.author, book.publisher, book.year]
-                    .filter(Boolean)
-                    .join(" · ") || "未填写作者与出版信息"}
+        <div className="sj-grid">
+          {list.map((book) => {
+            const reading = book.status === "在读";
+            return (
+              <div
+                key={book.id}
+                className="sj-card"
+                onClick={() => setDetail(book)}
+              >
+                <div className={reading ? "sj-cover is-reading" : "sj-cover"}>
+                  {bookCoverUrl(book) ? (
+                    <img
+                      src={bookCoverUrl(book)}
+                      alt={book.title}
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).style.display = "none";
+                      }}
+                    />
+                  ) : null}
+                  <div className="sj-cover-fallback">
+                    {coverLetter(book.title)}
+                  </div>
+                  {reading ? (
+                    <span className="sj-cover-flag">正在读</span>
+                  ) : null}
+                  <div className="sj-card-actions">
+                    <button
+                      className="sj-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditing(book);
+                      }}
+                    >
+                      编辑
+                    </button>
+                    <button
+                      className="sj-btn danger"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDelete(book);
+                      }}
+                    >
+                      移除
+                    </button>
+                  </div>
+                </div>
+                <div className="sj-card-title" title={book.title}>
+                  {book.title}
+                </div>
+                <div className="sj-card-meta">
+                  {book.status ? (
+                    <span className={reading ? "sj-badge live" : "sj-badge"}>
+                      {book.status}
+                    </span>
+                  ) : (
+                    <span className="sj-badge grey">未标记</span>
+                  )}
+                  {book.year ? <span>{book.year}</span> : null}
+                  {book.pages ? <span>{book.pages} 页</span> : null}
+                </div>
+                <div className="sj-card-sub" title={book.isbn || ""}>
+                  {[book.author, book.publisher].filter(Boolean).join(" · ") ||
+                    book.isbn ||
+                    "未填写作者与出版信息"}
                 </div>
                 {(book.tags || []).length ? (
-                  <div className="sj-row-tags">
-                    {(book.tags || []).map((t) => (
+                  <div className="sj-card-meta">
+                    {(book.tags || []).slice(0, 3).map((t) => (
                       <span key={t} className="sj-badge grey">
                         {t}
                       </span>
@@ -194,50 +253,30 @@ export default function PhysicalPage() {
                   </div>
                 ) : null}
               </div>
-              <div className="sj-row-col mono">{book.isbn || "—"}</div>
-              <div className="sj-row-col">
-                {book.status ? (
-                  <span className="sj-badge">{book.status}</span>
-                ) : (
-                  <span className="sj-badge grey">未标记</span>
-                )}
-              </div>
-              <div className="sj-row-actions">
-                <button
-                  className="sj-icon-btn"
-                  title="编辑"
-                  onClick={() => setEditing(book)}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                    <path
-                      d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </button>
-                <button
-                  className="sj-icon-btn"
-                  title="移除"
-                  onClick={() => handleDelete(book)}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                    <path
-                      d="M4 7h16M9 7V5h6v2m-8 0 1 13h8l1-13"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
+      {detail && (
+        <BookDetail
+          book={detail}
+          onClose={() => setDetail(null)}
+          onChanged={() => reload(true)}
+          onEdit={(b) => {
+            setDetail(null);
+            setEditing(b);
+          }}
+          onRead={() => {
+            /* 实体书没有文件，不会走到这里 */
+          }}
+          onUpdated={(b) => {
+            setDetail(b);
+            // 状态改了就刷新列表，卡片上的「正在读」标记要跟着变
+            reload(true);
+          }}
+        />
+      )}
       {editing && (
         <BookDialog
           type="physical"
