@@ -35,6 +35,8 @@ const progressLabel = computed(() => {
 })
 
 const tags = computed(() => (props.book.tags || []).slice(0, 2))
+/** epub 徽标用绿色，其它格式保持中性灰 */
+const isEpub = computed(() => String(props.format || '').toUpperCase().startsWith('EPUB'))
 </script>
 
 <template>
@@ -56,9 +58,9 @@ const tags = computed(() => (props.book.tags || []).slice(0, 2))
 
     <div class="tile-meta">
       <span v-if="book.pendingUpload" class="tag">待上传</span>
-      <span v-if="format" class="tag tag-plain">{{ format }}</span>
+      <span v-if="format" class="tag tag-fmt" :class="{ 'is-epub': isEpub }">{{ format }}</span>
       <span v-if="book.status" class="tag" :class="{ live: reading }">{{ book.status }}</span>
-      <span v-if="cached" class="tag tag-cached">已缓存</span>
+      <span v-if="cached" class="tag tag-cached">已下载</span>
       <span v-if="meta" class="tile-meta-text">{{ meta }}</span>
     </div>
 

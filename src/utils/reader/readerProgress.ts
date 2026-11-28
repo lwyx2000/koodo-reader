@@ -31,7 +31,10 @@ const PUSH_INTERVAL = 4000;
 export function parsePercent(value: unknown): number {
   const n = typeof value === "number" ? value : parseFloat(String(value ?? ""));
   if (!isFinite(n) || n <= 0) return 0;
-  return Math.min(100, Math.round(n * 100) / 100);
+  // epub.js 的 getPosition().percentage 是 0~1 的比例，直接当百分数存会变成「不到 1%」；
+  // 老数据里也可能已经是 0~100，两种都兼容。
+  const pct = n <= 1 ? n * 100 : n;
+  return Math.min(100, Math.round(pct * 100) / 100);
 }
 
 export function readLocal(bookKey: string): StoredLocation {

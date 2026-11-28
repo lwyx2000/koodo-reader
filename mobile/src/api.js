@@ -53,6 +53,25 @@ export const api = {
     if (!res.ok) throw new Error('上传失败 HTTP ' + res.status)
     return res.json()
   },
+  /** 入库前判重：命中返回 { book }，没有则 { book: null } */
+  findBook: (params = {}) => {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v))
+    })
+    return request('/api/books/find?' + qs.toString(), {}, 8000)
+  },
+  /** 判重 + 入库一步到位：{ duplicate, book } */
+  importBook: (book) =>
+    request(
+      '/api/books/import',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(book)
+      },
+      15000
+    ),
   fileUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename),
   downloadUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename) + '?download=1',
   apkUrl: (filename) => getBase() + '/download/' + encodeURIComponent(filename || 'book-library-debug.apk'),

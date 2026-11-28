@@ -549,14 +549,16 @@ body[data-sj-theme="night"] .viewer .background {
 
 .sj-reader-theme {
   position: fixed;
+  /* 右上角是 Koodo 自带的缩放/设置按钮（right 0~100px），放那儿会压住。
+     改到左上「书库」返回按钮右侧，左侧这片区域只有我们自己加的东西。 */
   top: 14px;
-  right: 14px;
+  left: 92px;
   z-index: 60;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border-radius: 999px;
   border: 1px solid rgba(157, 83, 39, 0.18);

@@ -319,7 +319,13 @@ export default function EbookPage() {
               </div>
               <div className="sj-card-meta">
                 {book.filename ? (
-                  <span className="sj-badge">
+                  <span
+                    className={
+                      (book.filename || "").toLowerCase().endsWith(".epub")
+                        ? "sj-badge fmt epub"
+                        : "sj-badge fmt"
+                    }
+                  >
                     {(book.filename || "").split(".").pop()?.toUpperCase()}
                   </span>
                 ) : null}

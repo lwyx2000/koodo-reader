@@ -3,8 +3,14 @@ import { ref, reactive, onMounted, nextTick } from 'vue'
 import { scanIsbn } from '../scanner'
 import { api } from '../api'
 import { newId, saveBook, queueUpload } from '../db'
+import { haptic } from '../haptics'
+import { showToast } from '../ui/toast'
 
-const props = defineProps({ mode: { type: String, default: 'menu' } })
+const props = defineProps({
+  mode: { type: String, default: 'menu' },
+  /** App 里已有的书目，离线时也能判重 */
+  books: { type: Array, default: () => [] }
+})
 const emit = defineEmits(['close', 'imported'])
 const busy = ref(false)
 const step = ref('menu')
@@ -16,6 +22,42 @@ const form = reactive({
   cover_url: '', summary: ''
 })
 
+function normIsbn(v) {
+  return String(v || '').replace(/[^0-9Xx]/g, '').toUpperCase()
+}
+
+/** 本机已有书目里找同一本：ISBN > 文件名 > 书名+大小 > 书名+作者 */
+function localDuplicate({ isbn, title, filename, filesize, type }) {
+  const list = props.books || []
+  if (isbn) {
+    const hit = list.find((b) => normIsbn(b.isbn) === normIsbn(isbn))
+    if (hit) return hit
+  }
+  if (filename) {
+    const hit = list.find((b) => b.filename && b.filename === filename)
+    if (hit) return hit
+  }
+  if (title && filesize) {
+    const hit = list.find(
+      (b) => (b.title || '').trim() === title.trim() && Number(b.filesize) === Number(filesize)
+    )
+    if (hit) return hit
+  }
+  if (title && type === 'physical') {
+    const hit = list.find((b) => b.type === 'physical' && (b.title || '').trim() === title.trim())
+    if (hit) return hit
+  }
+  return null
+}
+
+function dupMessage(book) {
+  haptic(12)
+  const text = `书库里已经有《${book.title || '这本书'}》了，没有重复入库`
+  // 弹层里那行小字容易被忽略，同时从顶部弹一次
+  showToast(text, 4000)
+  return text
+}
+
 async function scan() {
   busy.value = true
   message.value = '正在扫码…'
@@ -23,6 +65,22 @@ async function scan() {
     const isbn = await scanIsbn()
     if (!isbn) { message.value = '未识别到条码'; return }
     form.isbn = isbn
+
+    // 扫到条码先判重，已有就直接提示，不再让人白填一遍
+    let hit = localDuplicate({ isbn })
+    if (!hit) {
+      try {
+        hit = (await api.findBook({ isbn })).book
+      } catch (e) {
+        /* 离线时只信本地 */
+      }
+    }
+    if (hit) {
+      message.value = dupMessage(hit)
+      step.value = 'menu'
+      return
+    }
+
     message.value = '正在查询图书信息…'
     let meta = {}
     try { meta = await api.lookupIsbn(isbn) } catch (e) { meta = { error: e.message } }
@@ -50,11 +108,27 @@ function manual() {
 
 async function savePhysical() {
   if (!form.title.trim()) return (message.value = '请填写书名')
+  const title = form.title.trim()
+
+  let hit = localDuplicate({ isbn: form.isbn, title, type: 'physical' })
+  if (!hit) {
+    try {
+      hit = (await api.findBook({ isbn: form.isbn, title, author: form.author, type: 'physical' })).book
+    } catch (e) {
+      /* 离线：只靠本地判重 */
+    }
+  }
+  if (hit) {
+    message.value = dupMessage(hit)
+    step.value = 'menu'
+    return
+  }
+
   const now = new Date().toISOString()
-  await saveBook({
+  const book = {
     id: newId(),
     type: 'physical',
-    title: form.title.trim(),
+    title,
     author: form.author,
     publisher: form.publisher,
     isbn: form.isbn,
@@ -67,19 +141,49 @@ async function savePhysical() {
     note: '',
     created_at: now,
     updated_at: now
-  })
+  }
+  busy.value = true
+  try {
+    // 在线时交给服务端再判一次重（防两台设备同时入库），离线就存本机等同步
+    const res = await api.importBook(book)
+    if (res.duplicate) {
+      message.value = dupMessage(res.book || book)
+      step.value = 'menu'
+      return
+    }
+  } catch (e) {
+    await saveBook(book)
+  }
+  haptic(8)
   emit('imported')
+  busy.value = false
 }
 
 async function onFile(event) {
   const file = event.target.files && event.target.files[0]
   if (!file) return
+  const title = file.name.replace(/\.[^.]+$/, '')
+
+  let hit = localDuplicate({ title, filesize: file.size })
+  if (!hit) {
+    try {
+      hit = (await api.findBook({ title, filesize: file.size })).book
+    } catch (e) {
+      /* 离线：只靠本地判重 */
+    }
+  }
+  if (hit) {
+    message.value = dupMessage(hit)
+    event.target.value = ''
+    return
+  }
+
   busy.value = true
   message.value = '正在导入电子书…'
   const safe = file.name.replace(/[^\w.\u4e00-\u9fa5-]/g, '_')
   const filename = Date.now() + '-' + safe
   const book = {
-    id: newId(), type: 'ebook', title: file.name.replace(/\.[^.]+$/, ''),
+    id: newId(), type: 'ebook', title,
     filename, filesize: file.size, status: '', tags: [], note: '',
     created_at: new Date().toISOString()
   }
@@ -89,6 +193,8 @@ async function onFile(event) {
   } catch (e) {
     await queueUpload(filename, file, { ...book, pendingUpload: true })
   }
+  event.target.value = ''
+  haptic(8)
   emit('imported')
 }
 

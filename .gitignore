@@ -58,6 +58,8 @@ kookit-extra-browser.mjs
 
 # CRA 在沙箱里不能清 build/，所以另建一份部署产物目录
 /build-deploy/
+/build-out*/
+/build2/
 
 # 本地开发书库的 SQLite 边车文件（提交前先 wal_checkpoint）
 /dev-library/meta/*.db-wal

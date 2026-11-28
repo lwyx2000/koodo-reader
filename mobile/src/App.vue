@@ -15,6 +15,7 @@ import { checkUpdate, downloadAndInstall } from './updater'
 import { haptic } from './haptics'
 import { theme, toggleTheme } from './theme'
 import { queueProgress, flushProgress } from './progress'
+import { toastText, hideToast } from './ui/toast'
 
 // 阅读器按需加载，避免 epub/pdf 解析库拖慢启动
 const Reader = defineAsyncComponent(() => import('./reader/Reader.vue'))
@@ -600,6 +601,7 @@ onBeforeUnmount(() => {
     <ImportSheet
       v-if="showImport"
       :mode="importMode"
+      :books="books"
       @close="showImport = false"
       @imported="reload(); showImport = false; refresh()"
     />
@@ -611,5 +613,9 @@ onBeforeUnmount(() => {
     />
 
     <Reader v-if="readerBook" :book="readerBook" @close="closeReader" @progress="onReaderProgress" />
+
+    <transition name="toast">
+      <div v-if="toastText" class="top-toast" @click="hideToast">{{ toastText }}</div>
+    </transition>
   </div>
 </template>

@@ -1,12 +1,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { api } from '../api'
-import { isCached } from '../reader/bookSource'
+import { cacheBook, isCached, removeCache } from '../reader/bookSource'
 import { FORMAT_LABEL, detectFormat, isReadable } from '../reader/formats'
-import { Capacitor } from '@capacitor/core'
-import { Filesystem, Directory } from '@capacitor/filesystem'
-import { Share } from '@capacitor/share'
 import BookTile from '../components/BookTile.vue'
+import { showToast } from '../ui/toast'
+import { haptic } from '../haptics'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -16,20 +14,17 @@ const props = defineProps({
 const emit = defineEmits(['open', 'import', 'read'])
 const list = computed(() => props.books.filter((b) => b.type === 'ebook'))
 
-// 已缓存到本机（离线可读）的文件集合
+// 已下载到本机（离线可读）的文件集合
 const cached = ref({})
-watch(
-  list,
-  async (items) => {
-    const next = {}
-    for (const b of items) {
-      if (!b.filename) continue
-      next[b.filename] = await isCached(b.filename)
-    }
-    cached.value = next
-  },
-  { immediate: true }
-)
+async function refreshCached() {
+  const next = {}
+  for (const b of list.value) {
+    if (!b.filename) continue
+    next[b.filename] = await isCached(b.filename)
+  }
+  cached.value = next
+}
+watch(list, refreshCached, { immediate: true })
 
 function fmtSize(bytes) {
   const n = Number(bytes || 0)
@@ -54,38 +49,32 @@ function openBook(book) {
   else emit('open', book)
 }
 
+/** 下载 = 存进 App 内的离线缓存，断网也能读 */
 async function download(book) {
-  if (!book.filename) return alert('这本书没有可下载的文件')
-  const url = api.downloadUrl(book.filename)
-  if (!Capacitor.isNativePlatform()) {
-    const a = document.createElement('a')
-    a.href = url
-    a.download = book.filename
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    return
-  }
+  if (!book.filename) return showToast('这本书没有可下载的文件')
+  if (cached.value[book.filename]) return showToast('已经下载到本机了')
+  showToast('正在下载…', 10000)
   try {
-    const res = await fetch(url)
-    if (!res.ok) throw new Error('HTTP ' + res.status)
-    const blob = await res.blob()
-    const base64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result).split(',')[1])
-      reader.onerror = reject
-      reader.readAsDataURL(blob)
-    })
-    let saved
-    try {
-      saved = await Filesystem.writeFile({ path: book.filename, data: base64, directory: Directory.Downloads })
-    } catch (e) {
-      saved = await Filesystem.writeFile({ path: book.filename, data: base64, directory: Directory.Documents })
-    }
-    try { await Share.share({ title: book.title, files: [saved.uri] }) } catch (e) { /* 用户取消分享 */ }
+    await cacheBook(book.filename)
+    cached.value = { ...cached.value, [book.filename]: true }
+    haptic(10)
+    showToast(`已下载《${book.title}》，断网也能看`)
   } catch (e) {
-    alert('下载失败：' + e.message)
+    showToast('下载失败：' + e.message)
   }
+}
+
+/** 只删手机里的副本，服务器上的书和进度都不动 */
+async function removeLocal(book) {
+  if (!cached.value[book.filename]) return
+  const ok = window.confirm(
+    `删除本机上的《${book.title}》？\n服务器上的文件不会删，下次打开会重新下载。`
+  )
+  if (!ok) return
+  await removeCache(book.filename)
+  cached.value = { ...cached.value, [book.filename]: false }
+  haptic(8)
+  showToast('已删除本机文件')
 }
 </script>
 
@@ -120,7 +109,21 @@ async function download(book) {
       @open="openBook(book)"
     >
       <template #action>
-        <button class="tile-action" aria-label="下载" title="下载" @click.stop="download(book)">
+        <button
+          v-if="cached[book.filename]"
+          class="tile-action is-cached"
+          aria-label="删除本机文件"
+          title="删除本机文件"
+          @click.stop="removeLocal(book)"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h16" />
+            <path d="M9 7V5h6v2" />
+            <path d="M6 7l1 13h10l1-13" />
+            <path d="M10 11v5M14 11v5" />
+          </svg>
+        </button>
+        <button v-else class="tile-action" aria-label="下载到本机" title="下载到本机" @click.stop="download(book)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12" />
             <path d="M7 10l5 5 5-5" />

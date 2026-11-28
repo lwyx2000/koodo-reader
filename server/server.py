@@ -162,6 +162,108 @@ def active_books():
     return [row_to_book(r) for r in rows]
 
 
+def find_duplicate(isbn=None, filename=None, filesize=None, title=None,
+                   author=None, book_type=None):
+    """找书库里已经有的同一本书。
+
+    判定顺序（命中即返回）：ISBN > 文件名 > 书名+文件大小 > 书名+作者（实体书）。
+    只匹配未删除的记录；返回原始行，调用方自己转 dict。
+    """
+    isbn = clean_isbn(isbn) if isbn else ""
+    title = (title or "").strip()
+    author = (author or "").strip()
+    try:
+        filesize = int(filesize) if filesize not in (None, "") else None
+    except (TypeError, ValueError):
+        filesize = None
+    sql = "SELECT * FROM books WHERE deleted=0 AND "
+    with DB_LOCK:
+        if isbn:
+            row = db.execute(sql + "isbn=? LIMIT 1", (isbn,)).fetchone()
+            if row:
+                return row
+        if filename:
+            row = db.execute(sql + "filename=? LIMIT 1", (filename,)).fetchone()
+            if row:
+                return row
+        if title and filesize:
+            row = db.execute(
+                sql + "lower(trim(title))=lower(trim(?)) AND filesize=? LIMIT 1",
+                (title, filesize),
+            ).fetchone()
+            if row:
+                return row
+        if title and book_type == "physical":
+            extra, args = "", [title]
+            if author:
+                extra = " AND lower(trim(coalesce(author,'')))=lower(trim(?))"
+                args.append(author)
+            row = db.execute(
+                sql + "type='physical' AND lower(trim(title))=lower(trim(?))" + extra + " LIMIT 1",
+                args,
+            ).fetchone()
+            if row:
+                return row
+    return None
+
+
+def apply_changes(changes):
+    """把一批 upsert / delete 落到 books 表，返回成功应用的 id 列表。"""
+    applied = []
+    with DB_LOCK:
+        for ch in changes:
+            op = ch.get("op") or "upsert"
+            b = ch.get("book") or {}
+            bid = b.get("id") or str(uuid.uuid4())
+            ts = b.get("updated_at") or now_iso()
+            existing = db.execute("SELECT updated_at FROM books WHERE id=?", (bid,)).fetchone()
+            if op == "delete":
+                if not existing:
+                    db.execute(
+                        "INSERT INTO books(id,type,title,created_at,updated_at,deleted) VALUES(?,?,?,?,?,1)",
+                        (bid, b.get("type") or "ebook", b.get("title") or "(deleted)", ts, ts),
+                    )
+                else:
+                    db.execute("UPDATE books SET deleted=1,updated_at=? WHERE id=?", (ts, bid))
+                applied.append(bid)
+                continue
+            if existing and existing["updated_at"] and existing["updated_at"] > ts:
+                continue  # 服务端更新，忽略旧客户端
+            tags = b.get("tags") or []
+            fields = {
+                "type": b.get("type") if b.get("type") in ("ebook", "physical") else "ebook",
+                "title": b.get("title") or "未命名",
+                "author": b.get("author"),
+                "publisher": b.get("publisher"),
+                "isbn": clean_isbn(b.get("isbn")) if b.get("isbn") else None,
+                "year": b.get("year"),
+                "pages": b.get("pages"),
+                "cover_url": b.get("cover_url"),
+                "summary": b.get("summary"),
+                "filename": b.get("filename"),
+                "filesize": b.get("filesize"),
+                "status": b.get("status"),
+                "tags": json.dumps(tags, ensure_ascii=False),
+                "note": b.get("note"),
+                "updated_at": ts,
+                "deleted": 0,
+            }
+            cols = ",".join(fields.keys())
+            marks = ",".join("?" for _ in fields)
+            vals = list(fields.values())
+            if existing:
+                sets = ",".join(k + "=?" for k in fields)
+                db.execute("UPDATE books SET " + sets + " WHERE id=?", vals + [bid])
+            else:
+                db.execute(
+                    "INSERT INTO books(id," + cols + ",created_at) VALUES(?," + marks + ",?)",
+                    [bid] + vals + [ts],
+                )
+            applied.append(bid)
+        db.commit()
+    return applied
+
+
 def attach_progress(books):
     """把阅读进度并到书目上（progress 0-100 / progress_at / progress_location）。
 
@@ -833,10 +935,23 @@ class Handler(BaseHTTPRequestHandler):
                 "docs": [
                     "/api/health", "/api/stats", "/api/app/version",
                     "/api/books", "/api/books/batch/enrich", "/api/books/{id}/enrich",
+                    "/api/books/find", "/api/books/import",
                     "/api/progress", "/api/isbn/{isbn}", "/api/files/{filename}",
                     "/download"
                 ],
             })
+
+        # 判重预查：App 扫到 ISBN 后先问一句，命中就不弹表单了
+        if path == "/api/books/find":
+            dup = find_duplicate(
+                isbn=(query.get("isbn") or [""])[0],
+                filename=(query.get("filename") or [""])[0],
+                filesize=(query.get("filesize") or [""])[0] or None,
+                title=(query.get("title") or [""])[0],
+                author=(query.get("author") or [""])[0],
+                book_type=(query.get("type") or [""])[0] or None,
+            )
+            return send_json(self, 200, {"book": row_to_book(dup) if dup else None})
 
         if path == "/api/books":
             book_type = (query.get("type") or ["all"])[0]
@@ -963,63 +1078,35 @@ class Handler(BaseHTTPRequestHandler):
             changes = body.get("changes") if path == "/api/sync" else [{"op": "upsert", "book": body}]
             if not isinstance(changes, list):
                 return send_json(self, 400, {"error": "changes must be a list"})
-            applied = []
-            with DB_LOCK:
-                for ch in changes:
-                    op = ch.get("op") or "upsert"
-                    b = ch.get("book") or {}
-                    bid = b.get("id") or str(uuid.uuid4())
-                    ts = b.get("updated_at") or now_iso()
-                    existing = db.execute("SELECT updated_at FROM books WHERE id=?", (bid,)).fetchone()
-                    if op == "delete":
-                        if not existing:
-                            db.execute(
-                                "INSERT INTO books(id,type,title,created_at,updated_at,deleted) VALUES(?,?,?,?,?,1)",
-                                (bid, b.get("type") or "ebook", b.get("title") or "(deleted)", ts, ts),
-                            )
-                        else:
-                            db.execute("UPDATE books SET deleted=1,updated_at=? WHERE id=?", (ts, bid))
-                        applied.append(bid)
-                        continue
-                    if existing and existing["updated_at"] and existing["updated_at"] > ts:
-                        continue  # 服务端更新，忽略旧客户端
-                    tags = b.get("tags") or []
-                    fields = {
-                        "type": b.get("type") if b.get("type") in ("ebook", "physical") else "ebook",
-                        "title": b.get("title") or "未命名",
-                        "author": b.get("author"),
-                        "publisher": b.get("publisher"),
-                        "isbn": clean_isbn(b.get("isbn")) if b.get("isbn") else None,
-                        "year": b.get("year"),
-                        "pages": b.get("pages"),
-                        "cover_url": b.get("cover_url"),
-                        "summary": b.get("summary"),
-                        "filename": b.get("filename"),
-                        "filesize": b.get("filesize"),
-                        "status": b.get("status"),
-                        "tags": json.dumps(tags, ensure_ascii=False),
-                        "note": b.get("note"),
-                        "updated_at": ts,
-                        "deleted": 0,
-                    }
-                    cols = ",".join(fields.keys())
-                    marks = ",".join("?" for _ in fields)
-                    vals = list(fields.values())
-                    if existing:
-                        sets = ",".join(k + "=?" for k in fields)
-                        db.execute("UPDATE books SET " + sets + " WHERE id=?", vals + [bid])
-                    else:
-                        db.execute(
-                            "INSERT INTO books(id," + cols + ",created_at) VALUES(?," + marks + ",?)",
-                            [bid] + vals + [ts],
-                        )
-                    applied.append(bid)
-                db.commit()
+            applied = apply_changes(changes)
             since = (body.get("since") or "") if path == "/api/sync" else ""
             where, args = (["updated_at>?"], [since]) if since else (["1=1"], [])
             with DB_LOCK:
                 rows = db.execute("SELECT * FROM books WHERE " + " AND ".join(where) + " ORDER BY updated_at", args).fetchall()
             return send_json(self, 200, {"applied": applied, "books": attach_progress([row_to_book(r) for r in rows]), "serverTime": now_iso()})
+
+        # 入库前判重：App 扫码 / 导入文件都先问这里，避免同一本书重复入库。
+        # 返回 duplicate=true 时带上已有的那条，客户端直接提示「书库里已经有这本」。
+        if path == "/api/books/import":
+            body = self.read_json()
+            dup = find_duplicate(
+                isbn=body.get("isbn"),
+                filename=body.get("filename"),
+                filesize=body.get("filesize"),
+                title=body.get("title"),
+                author=body.get("author"),
+                book_type=body.get("type"),
+            )
+            if dup:
+                return send_json(self, 200, {
+                    "duplicate": True,
+                    "book": row_to_book(dup),
+                    "reason": "isbn" if body.get("isbn") else "file",
+                })
+            apply_changes([{"op": "upsert", "book": body}])
+            with DB_LOCK:
+                row = db.execute("SELECT * FROM books WHERE id=?", (body.get("id"),)).fetchone()
+            return send_json(self, 200, {"duplicate": False, "book": row_to_book(row)})
 
         if path == "/api/progress":
             body = self.read_json()

@@ -773,6 +773,11 @@ h3:first-child {
   height: 15px;
 }
 
+/* 已下载时按钮变成删除本机副本 */
+.tile-action.is-cached {
+  color: var(--danger);
+}
+
 .tile-title {
   font-size: 12.5px;
   font-weight: 500;
@@ -780,8 +785,12 @@ h3:first-child {
   color: var(--ink-strong);
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  /* 固定两行高度：标题长短不一时卡片才能对齐 */
+  min-height: calc(2 * 1.4em);
+  word-break: break-word;
 }
 
 .tile-meta {
@@ -2090,13 +2099,32 @@ body.barcode-scanner-active .app {
   color: var(--muted);
 }
 
-.tag-cached {
+/* 格式徽标：EPUB 用绿色（沿用已下载那支绿），其它格式保持中性 */
+.tag-fmt {
+  background: rgba(31, 28, 23, 0.06);
+  color: var(--muted);
+}
+
+.tag-fmt.is-epub {
   background: rgba(68, 128, 84, 0.14);
   color: #3f7d51;
 }
 
-html[data-theme="night"] .tag-cached {
+html[data-theme="night"] .tag-fmt.is-epub {
   background: rgba(122, 190, 143, 0.16);
+  color: #8fc9a1;
+}
+
+/* 已下载：描边款，和实心的 EPUB 徽标区分开 */
+.tag-cached {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(68, 128, 84, 0.38);
+  color: #3f7d51;
+}
+
+html[data-theme="night"] .tag-cached {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(143, 201, 161, 0.42);
   color: #8fc9a1;
 }
 
