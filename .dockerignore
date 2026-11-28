@@ -1,0 +1,8 @@
+.git
+node_modules
+server/node_modules
+server/uploads
+server/server.log
+*.tar.gz
+.idea
+.DS_Store

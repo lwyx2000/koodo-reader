@@ -1,0 +1,13 @@
+# 后端：自建 Express 服务，管理电子书上传/下载/删除
+FROM node:20-alpine
+WORKDIR /app
+COPY server/package.json server/package-lock.json* ./
+RUN npm install --omit=dev && npm cache clean --force
+COPY server/index.js ./
+COPY server/scripts/ ./scripts/
+# UPLOADS_DIR 指向挂载进来的宿主目录，书实际落在宿主 /mnt/mydatac/ebook
+ENV PORT=3001 \
+    UPLOADS_DIR=/data \
+    MAX_FILE_SIZE=500
+EXPOSE 3001
+CMD ["node", "index.js"]
