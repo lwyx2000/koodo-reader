@@ -9,9 +9,8 @@ pipeline {
     stages {
         stage('Checkout') {
             steps {
-                git url: 'https://github.com/lwyx2000/koodo-reader.git',
-                     branch: 'dev',
-                     credentialsId: '8695ee47-da56-48c6-845e-0631ba4db951'
+                git url: 'git@github.com:lwyx2000/koodo-reader.git',
+                     branch: 'dev'
             }
         }
 
