@@ -1,0 +1,486 @@
+/* Koodo Reader — visual refinement layer
+   Loaded last so it can polish layout without touching feature styles. */
+
+:root {
+  --dr-paper: #f6f1e6;
+  --dr-paper-raised: #fdfaf3;
+  --dr-paper-sunken: #efe8d9;
+  --dr-ink: #3e382f;
+  --dr-ink-strong: #1c1a16;
+  --dr-ink-muted: #7a7264;
+  --dr-accent: #9d5327;
+  --dr-accent-soft: rgba(157, 83, 39, 0.12);
+  --dr-line: rgba(31, 28, 23, 0.12);
+  --dr-shadow-sm: 0 1px 2px rgba(58, 44, 26, 0.05),
+    0 1px 3px rgba(58, 44, 26, 0.06);
+  --dr-shadow-md: 0 12px 32px rgba(58, 44, 26, 0.12);
+  --dr-shadow-lg: 0 24px 64px rgba(58, 44, 26, 0.18);
+  --dr-radius-sm: 10px;
+  --dr-radius-md: 14px;
+  --dr-radius-lg: 20px;
+  --dr-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--dr-accent-soft);
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+/* ---------- Sidebar ---------- */
+
+.sidebar {
+  border-right: 1px solid var(--dr-line);
+  background: transparent;
+  transition: width 0.22s var(--dr-ease);
+}
+
+.logo {
+  top: 18px;
+  left: 62px;
+  width: 112px;
+  transition: transform 0.2s var(--dr-ease), opacity 0.2s var(--dr-ease);
+}
+
+.logo:hover {
+  transform: translateY(-1px);
+  opacity: 0.86;
+}
+
+.side-menu-selector-container,
+.side-menu-hover-container {
+  border-radius: var(--dr-radius-md) !important;
+}
+
+body .side-menu-selector-container {
+  background: rgba(157, 83, 39, 0.14) !important;
+}
+
+.side-menu-selector {
+  border-radius: var(--dr-radius-md);
+  transition: color 0.16s var(--dr-ease);
+}
+
+.side-menu-item {
+  border-radius: var(--dr-radius-md);
+  transition: transform 0.16s var(--dr-ease), opacity 0.16s var(--dr-ease);
+}
+
+.side-menu-item:hover {
+  transform: translateX(2px);
+}
+
+.side-shelf-title-container {
+  border-bottom-color: var(--dr-line);
+}
+
+/* ---------- Header ---------- */
+
+.header {
+  padding-right: 24px;
+}
+
+.header-search-box {
+  height: 42px !important;
+  border-radius: var(--dr-radius-md) !important;
+  background: rgba(127, 127, 127, 0.1) !important;
+  border: 1px solid transparent;
+  padding-left: 18px !important;
+  transition: background 0.18s var(--dr-ease), border-color 0.18s var(--dr-ease),
+    box-shadow 0.18s var(--dr-ease);
+}
+
+.header-search-box:hover {
+  background: rgba(127, 127, 127, 0.14) !important;
+}
+
+.header-search-box:focus {
+  background: rgba(127, 127, 127, 0.16) !important;
+  border-color: rgba(157, 83, 39, 0.4);
+  box-shadow: 0 0 0 4px rgba(157, 83, 39, 0.1);
+}
+
+.header-search-icon {
+  opacity: 0.5;
+  transition: opacity 0.16s var(--dr-ease), transform 0.16s var(--dr-ease);
+}
+
+.header-search-icon:hover {
+  opacity: 0.9;
+  transform: scale(1.04);
+}
+
+.setting-icon-container {
+  border-radius: var(--dr-radius-md) !important;
+  transition: background 0.16s var(--dr-ease), transform 0.16s var(--dr-ease);
+}
+
+.setting-icon-container:hover {
+  background: rgba(127, 127, 127, 0.1);
+  transform: translateY(-1px);
+}
+
+body .import-from-cloud,
+body .import-from-local {
+  background: var(--dr-accent) !important;
+  color: #fff !important;
+  border-radius: var(--dr-radius-md) !important;
+  box-shadow: 0 8px 20px rgba(157, 83, 39, 0.24);
+  transition: transform 0.16s var(--dr-ease), box-shadow 0.16s var(--dr-ease);
+}
+
+body .import-from-cloud:hover,
+body .import-from-local:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px rgba(157, 83, 39, 0.3);
+}
+
+/* ---------- Empty state ---------- */
+
+.empty-page-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 48px 72px;
+  box-sizing: border-box;
+  background: radial-gradient(
+    circle at 50% 38%,
+    rgba(157, 83, 39, 0.06),
+    transparent 58%
+  );
+}
+
+.empty-page-info-container {
+  position: static !important;
+  order: 1;
+  width: 100% !important;
+  max-width: 560px;
+  text-align: center;
+  margin: 0 auto;
+}
+
+.empty-page-info-container::before {
+  content: "KOODO READER";
+  display: block;
+  margin-bottom: 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: var(--dr-accent);
+  opacity: 0.8;
+}
+
+.empty-page-info-main {
+  font-size: clamp(28px, 3.2vw, 40px) !important;
+  line-height: 1.25 !important;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.empty-page-info-sub {
+  width: 100% !important;
+  max-width: 460px;
+  margin: 14px auto 0;
+  font-size: 15px !important;
+  line-height: 1.8 !important;
+  opacity: 0.58 !important;
+}
+
+.empty-illustration-container {
+  position: static !important;
+  order: 2;
+  width: min(360px, 58%) !important;
+  height: auto !important;
+  margin-top: 34px;
+  overflow: visible;
+  z-index: auto !important;
+}
+
+.empty-page-illustration {
+  position: static !important;
+  width: 100% !important;
+  height: auto !important;
+  max-height: 260px;
+  object-fit: contain;
+  opacity: 0.92;
+  filter: saturate(0.9);
+}
+
+/* ---------- Book cards ---------- */
+
+.book-list-item {
+  border-radius: var(--dr-radius-md);
+  transition: transform 0.2s var(--dr-ease), background 0.2s var(--dr-ease);
+}
+
+.book-list-item:hover {
+  transform: translateY(-3px);
+  background: rgba(127, 127, 127, 0.05);
+}
+
+.book-item-cover {
+  border-radius: 8px !important;
+  box-shadow: 0 6px 16px rgba(58, 44, 26, 0.14) !important;
+  transition: box-shadow 0.2s var(--dr-ease), transform 0.2s var(--dr-ease);
+}
+
+.book-list-item:hover .book-item-cover {
+  box-shadow: 0 12px 26px rgba(58, 44, 26, 0.2) !important;
+}
+
+.book-item-image {
+  border-radius: 8px !important;
+}
+
+.book-item-title {
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.45 !important;
+}
+
+.book-list-item-container {
+  border-radius: var(--dr-radius-md);
+  transition: background 0.18s var(--dr-ease), transform 0.18s var(--dr-ease);
+}
+
+.book-list-item-container:hover {
+  background: rgba(127, 127, 127, 0.06);
+  transform: translateY(-1px);
+}
+
+.card-list-item-card {
+  border-radius: var(--dr-radius-md) !important;
+  box-shadow: var(--dr-shadow-sm) !important;
+  transition: transform 0.2s var(--dr-ease), box-shadow 0.2s var(--dr-ease);
+}
+
+.card-list-item:hover .card-list-item-card {
+  transform: translateY(-2px);
+  box-shadow: var(--dr-shadow-md) !important;
+}
+
+/* ---------- Dialogs, menus, forms ---------- */
+
+.action-dialog-container,
+.add-dialog-container,
+.backup-page-container,
+.delete-dialog-container,
+.edit-dialog-container,
+.loading-dialog,
+.setting-dialog-container,
+.feedback-dialog-container,
+.token-dialog-container,
+.sort-dialog-container,
+.popup-menu-box,
+.popup-box-container,
+.new-version {
+  border-radius: var(--dr-radius-lg) !important;
+  box-shadow: var(--dr-shadow-lg) !important;
+  overflow: hidden;
+}
+
+.input-value,
+.book-list-page-input,
+.feedback-dialog-content-box,
+.token-dialog-token-box,
+.token-dialog-url-box,
+.token-dialog-username-box,
+.token-dialog-password-box {
+  border-radius: var(--dr-radius-sm) !important;
+  transition: border-color 0.18s var(--dr-ease), box-shadow 0.18s var(--dr-ease);
+}
+
+.input-value:focus,
+.feedback-dialog-content-box:focus,
+.token-dialog-token-box:focus,
+.token-dialog-url-box:focus,
+.token-dialog-username-box:focus,
+.token-dialog-password-box:focus {
+  border-color: rgba(157, 83, 39, 0.45) !important;
+  box-shadow: 0 0 0 4px rgba(157, 83, 39, 0.1);
+}
+
+.add-dialog-confirm,
+.delete-dialog-confirm,
+.edit-dialog-confirm,
+.token-dialog-confirm,
+.voice-add-confirm,
+.new-version-open,
+.update-dialog-container-button {
+  border-radius: var(--dr-radius-sm) !important;
+  transition: transform 0.16s var(--dr-ease), opacity 0.16s var(--dr-ease);
+}
+
+.add-dialog-confirm:hover,
+.delete-dialog-confirm:hover,
+.edit-dialog-confirm:hover,
+.token-dialog-confirm:hover,
+.voice-add-confirm:hover,
+.new-version-open:hover,
+.update-dialog-container-button:hover {
+  transform: translateY(-1px);
+  opacity: 0.92;
+}
+
+/* ---------- Scrollbars ---------- */
+
+* {
+  scrollbar-width: thin;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(31, 28, 23, 0.22);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(31, 28, 23, 0.34);
+}
+
+/* ---------- Motion / responsive ---------- */
+
+@media screen and (max-width: 950px) {
+  .empty-page-container {
+    padding: 36px 28px 56px;
+  }
+
+  .empty-page-info-main {
+    font-size: 28px !important;
+  }
+
+  .empty-page-info-sub {
+    font-size: 14px !important;
+  }
+
+  .empty-illustration-container {
+    width: min(280px, 62%) !important;
+    margin-top: 24px;
+  }
+}
+
+@media screen and (max-width: 640px) {
+  .empty-illustration-container {
+    display: none;
+  }
+
+  .empty-page-container {
+    padding: 28px 22px 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- Light skin: 纸色 · 墨色 · 赭石 ----------
+   主题样式在运行时追加到 head 末尾，因此这里用 html.skin-light 限定，
+   保证夜间主题仍然按 dark.css 渲染。 */
+
+html.skin-light body {
+  background: var(--dr-paper);
+  color: var(--dr-ink);
+}
+
+html.skin-light ::selection {
+  background: var(--dr-accent-soft);
+}
+
+html.skin-light .header-search-box {
+  background: rgba(31, 28, 23, 0.05) !important;
+}
+
+html.skin-light .header-search-box:hover {
+  background: rgba(31, 28, 23, 0.08) !important;
+}
+
+html.skin-light .header-search-box:focus {
+  background: rgba(255, 253, 247, 0.92) !important;
+}
+
+html.skin-light .card-list-item-card,
+html.skin-light .tag-list-item,
+html.skin-light .popup-menu-box,
+html.skin-light .popup-box-container,
+html.skin-light .add-dialog-container,
+html.skin-light .delete-dialog-container,
+html.skin-light .edit-dialog-container,
+html.skin-light .setting-dialog-container,
+html.skin-light .token-dialog-container,
+html.skin-light .sort-dialog-container,
+html.skin-light .feedback-dialog-container,
+html.skin-light .backup-page-container,
+html.skin-light .loading-dialog,
+html.skin-light .new-version,
+html.skin-light .navigation-panel,
+html.skin-light .book-operation-panel,
+html.skin-light .progress-panel,
+html.skin-light .setting-panel-parent {
+  background: var(--dr-paper-raised) !important;
+}
+
+html.skin-light .input-value,
+html.skin-light .book-list-page-input,
+html.skin-light .feedback-dialog-content-box,
+html.skin-light .token-dialog-token-box,
+html.skin-light .token-dialog-url-box,
+html.skin-light .token-dialog-username-box,
+html.skin-light .token-dialog-password-box,
+html.skin-light .general-setting-dropdown,
+html.skin-light .lang-setting-dropdown {
+  background: var(--dr-paper-raised) !important;
+}
+
+html.skin-light .book-list-item:hover,
+html.skin-light .book-list-item-container:hover,
+html.skin-light .side-menu-item:hover {
+  background: rgba(31, 28, 23, 0.045);
+}
+
+html.skin-light .book-item-cover {
+  box-shadow: 0 6px 16px rgba(58, 44, 26, 0.16) !important;
+}
+
+html.skin-light .empty-page-container {
+  background: radial-gradient(
+    circle at 50% 38%,
+    rgba(157, 83, 39, 0.07),
+    transparent 58%
+  );
+}
+

@@ -31,6 +31,9 @@ export const initTheme = () => {
   } else {
     style.href = "./assets/styles/default.css";
   }
+  const isNightSkin = style.href.indexOf("dark.css") > -1;
+  document.documentElement.classList.toggle("skin-night", isNightSkin);
+  document.documentElement.classList.toggle("skin-light", !isNightSkin);
   document.head.appendChild(style);
 };
 export const initSystemFont = () => {

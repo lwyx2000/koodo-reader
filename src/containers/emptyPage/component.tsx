@@ -16,9 +16,7 @@ class EmptyPage extends React.Component<EmptyPageProps, EmptyPageState> {
           <div
             className="empty-page-info-container"
             key={item.mode}
-            style={
-              this.props.mode === item.mode ? {} : { visibility: "hidden" }
-            }
+            style={this.props.mode === item.mode ? {} : { display: "none" }}
           >
             <div className="empty-page-info-main">
               <Trans>{item.main}</Trans>
