@@ -14,6 +14,8 @@ services:
     depends_on:
       koodo-server:
         condition: service_healthy
+    networks:
+      - koodo-net
     restart: unless-stopped
 
   koodo-server:
@@ -35,4 +37,14 @@ services:
       timeout: 3s
       retries: 12
       start_period: 5s
+    networks:
+      - koodo-net
     restart: unless-stopped
+
+# 53 上 Docker 预定义地址池已耗尽，显式指定固定子网绕过自动分配
+networks:
+  koodo-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.88.0.0/24
