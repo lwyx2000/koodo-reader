@@ -6,6 +6,7 @@ import { FORMAT_LABEL, detectFormat, isReadable } from '../reader/formats'
 import { Capacitor } from '@capacitor/core'
 import { Filesystem, Directory } from '@capacitor/filesystem'
 import { Share } from '@capacitor/share'
+import BookTile from '../components/BookTile.vue'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -39,21 +40,18 @@ function fmtSize(bytes) {
   return n + ' B'
 }
 
+function subtitle(book) {
+  return `${book.author || '未知作者'} · ${fmtSize(book.filesize)}`
+}
+
 function formatTag(filename) {
   return FORMAT_LABEL[detectFormat(filename)] || '电子书'
 }
 
+/** 能读就直接进阅读器，不支持的格式回详情页 */
 function openBook(book) {
   if (book.filename && isReadable(book.filename)) emit('read', book)
   else emit('open', book)
-}
-
-function progressLabel(book) {
-  const pct = Number(book.progress || 0)
-  if (!pct) return ''
-  if (pct >= 99.5) return '已读完'
-  if (pct < 1) return '不到 1%'
-  return Math.round(pct) + '%'
 }
 
 async function download(book) {
@@ -111,37 +109,25 @@ async function download(book) {
     </button>
   </div>
 
-  <div v-for="book in list" :key="book.id" class="card book-card" @click="openBook(book)">
-    <div class="cover-wrap">
-      <img v-if="book.cover_url" class="cover" :src="api.coverUrl(book.cover_url)" alt="" />
-      <div v-else class="cover-ph">{{ formatTag(book.filename) }}</div>
-    </div>
-    <div class="card-main">
-      <div class="title">{{ book.title }}</div>
-      <div class="meta">{{ book.author || '未知作者' }} · {{ fmtSize(book.filesize) }}</div>
-      <div class="meta">
-        <span v-if="book.pendingUpload" class="tag">待上传</span>
-        <span v-if="cached[book.filename]" class="tag tag-cached">已缓存</span>
-        <span v-if="book.status" class="tag">{{ book.status }}</span>
-        <span v-for="t in (book.tags || []).slice(0, 2)" :key="t" class="tag tag-plain">#{{ t }}</span>
-      </div>
-      <div v-if="book.progress" class="progress">
-        <div class="progress-bar"><i :style="{ width: Math.min(100, Number(book.progress)) + '%' }"></i></div>
-        <span class="progress-text" :class="{ done: Number(book.progress) >= 99.5 }">{{ progressLabel(book) }}</span>
-      </div>
-    </div>
-    <button class="icon-btn card-action" @click.stop="emit('read', book)" aria-label="阅读" title="阅读">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 6.5S10 4 6.5 4H3v14h3.5C10 18 12 20 12 20s2-2 5.5-2H21V4h-3.5C14 4 12 6.5 12 6.5Z" />
-        <path d="M12 6.5V20" />
-      </svg>
-    </button>
-    <button class="icon-btn card-action" @click.stop="download(book)" aria-label="下载" title="下载">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 3v12" />
-        <path d="M7 10l5 5 5-5" />
-        <path d="M5 21h14" />
-      </svg>
-    </button>
+  <div v-else class="book-grid">
+    <BookTile
+      v-for="book in list"
+      :key="book.id"
+      :book="book"
+      :meta="subtitle(book)"
+      :format="formatTag(book.filename)"
+      :cached="!!cached[book.filename]"
+      @open="openBook(book)"
+    >
+      <template #action>
+        <button class="tile-action" aria-label="下载" title="下载" @click.stop="download(book)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12" />
+            <path d="M7 10l5 5 5-5" />
+            <path d="M5 21h14" />
+          </svg>
+        </button>
+      </template>
+    </BookTile>
   </div>
 </template>

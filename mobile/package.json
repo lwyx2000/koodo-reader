@@ -1,13 +1,13 @@
 {
   "name": "shijuan-mobile",
-  "version": "1.5.1",
-  "androidVersionCode": 7,
+  "version": "1.5.2",
+  "androidVersionCode": 8,
   "androidReleaseNotes": [
-    "新图标：赭石方印「拾」，与电脑端侧边栏一致",
-    "阅读进度跨端同步，书卡上显示读到多少",
-    "标签与状态筛选，可一键筛出正在读",
-    "批量补封面后 App 也能看到新封面",
-    "App 内直接阅读 EPUB / PDF / TXT / Markdown / 网页 / FB2 / Word / 漫画包，支持夜间与护眼配色"
+    "应用名与图标统一为「拾卷」，桌面图标是赭石方印",
+    "新增 App 内阅读器：EPUB / PDF / TXT / Markdown / 网页 / FB2 / Word / 漫画包，支持夜间与护眼配色",
+    "电子书、实体书列表改成封面网格，和电脑端一致",
+    "「我的」新增书库存储位置，提示改为从顶部弹出",
+    "阅读进度跨端同步，书卡上显示读到多少"
   ],
   "private": true,
   "type": "module",

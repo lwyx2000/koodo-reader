@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api, getBase, setBase } from '../api'
 import { APP_VERSION, APP_VERSION_CODE, checkUpdate, downloadAndInstall } from '../updater'
 import { clearLocalData, pendingCounts } from '../db'
@@ -7,6 +7,7 @@ import { ping } from '../sync'
 import { haptic } from '../haptics'
 import { theme, toggleTheme } from '../theme'
 import { cacheSummary, clearAllCache } from '../reader/bookSource'
+import brandLogo from '../assets/logo-shijuan.png'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -26,6 +27,44 @@ const updating = ref(false)
 const uploads = ref(0)
 const autoSync = ref(localStorage.getItem('booklib.autoSync') !== 'off')
 const bookCache = ref({ count: 0, bytes: 0 })
+const server = ref(null)
+const storage = computed(() => server.value?.storage || {})
+
+/* 提示统一从顶部弹出：页面很长时底部提示经常看不到 */
+let toastTimer = null
+function flash(text, ttl = 3000) {
+  result.value = text
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    result.value = ''
+    toastTimer = null
+  }, ttl)
+}
+
+/** 进行中的提示不自动消失，避免闪一下就没 */
+function setBusy(text) {
+  if (toastTimer) {
+    clearTimeout(toastTimer)
+    toastTimer = null
+  }
+  result.value = text
+}
+
+async function copyPath(value) {
+  if (!value) return
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(value)
+    else throw new Error('no clipboard')
+    haptic(6)
+    flash('路径已复制')
+  } catch (e) {
+    flash('复制失败，长按路径可手动选择')
+  }
+}
+
+onBeforeUnmount(() => {
+  if (toastTimer) clearTimeout(toastTimer)
+})
 
 const ebookCount = computed(() => props.books.filter((b) => b.type === 'ebook').length)
 const physicalCount = computed(() => props.books.filter((b) => b.type === 'physical').length)
@@ -59,12 +98,12 @@ function formatTime(iso) {
 
 async function test() {
   testing.value = true
-  result.value = '测试中…'
+  setBusy('测试中…')
   try {
     const ok = await ping()
-    result.value = ok ? '连接成功' : '连接失败：无法访问该地址'
+    flash(ok ? '连接成功' : '连接失败：无法访问该地址')
   } catch (e) {
-    result.value = '连接失败：' + e.message
+    flash('连接失败：' + e.message)
   } finally {
     testing.value = false
   }
@@ -72,17 +111,17 @@ async function test() {
 
 function saveBase() {
   setBase(base.value.trim())
-  result.value = '地址已保存'
+  flash('地址已保存')
   emit('sync')
 }
 
 async function check() {
   checking.value = true
-  result.value = '正在检查更新…'
+  setBusy('正在检查更新…')
   try {
     const found = await checkUpdate()
     info.value = found
-    result.value = found ? `发现新版本 ${found.version}` : `已是最新版本 v${APP_VERSION}`
+    flash(found ? `发现新版本 ${found.version}` : `已是最新版本 v${APP_VERSION}`)
   } finally {
     checking.value = false
   }
@@ -91,13 +130,13 @@ async function check() {
 async function update() {
   if (!info.value || updating.value) return
   updating.value = true
-  result.value = '正在下载安装包…'
+  setBusy('正在下载安装包…')
   try {
     await downloadAndInstall(info.value)
-    result.value = '安装包已准备好，请按系统提示完成安装'
+    flash('安装包已准备好，请按系统提示完成安装', 5000)
     emit('upgraded')
   } catch (e) {
-    result.value = '更新失败：' + e.message
+    flash('更新失败：' + e.message)
   } finally {
     updating.value = false
   }
@@ -117,7 +156,7 @@ function openPc() {
 async function resetLocal() {
   if (!confirm('清空本机缓存？\n\n会删除本机离线副本并重新从后端拉取，不会删除服务器上的书。')) return
   await clearLocalData()
-  result.value = '本机缓存已清空，正在重新拉取…'
+  setBusy('本机缓存已清空，正在重新拉取…')
   emit('refresh')
   emit('sync')
 }
@@ -126,7 +165,7 @@ async function clearBookCache() {
   if (!confirm('清空已缓存的电子书文件？\n\n下次阅读时重新从服务器下载，不会影响书库记录。')) return
   await clearAllCache()
   await refreshBookCache()
-  result.value = '阅读缓存已清空'
+  flash('阅读缓存已清空')
   haptic(8)
 }
 
@@ -148,21 +187,26 @@ onMounted(async () => {
   await refreshBookCache()
   const infoNow = await checkUpdate()
   if (infoNow) info.value = infoNow
+  try {
+    server.value = await api.info()
+  } catch (e) {
+    /* 老版本服务端没有 storage 字段，保持空即可 */
+  }
 })
 </script>
 
 <template>
   <div class="me">
+    <transition name="toast">
+      <div v-if="result" class="top-toast" @click="result = ''">{{ result }}</div>
+    </transition>
+
     <section class="me-hero">
       <div class="me-logo">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-          <path d="M9 7h7M9 11h5" />
-        </svg>
+        <img :src="brandLogo" alt="拾卷" />
       </div>
       <div class="me-hero-text">
-        <b>书籍管理库</b>
+        <b>拾卷</b>
         <span>v{{ APP_VERSION }} · build {{ APP_VERSION_CODE }}</span>
       </div>
       <span class="conn-pill" :class="{ on: online }">{{ online ? '已连接' : '离线' }}</span>
@@ -173,6 +217,25 @@ onMounted(async () => {
       <div class="me-stat"><b>{{ ebookCount }}</b><span>电子书</span></div>
       <div class="me-stat"><b>{{ physicalCount }}</b><span>实体书</span></div>
       <div class="me-stat"><b>{{ formatSize(totalBytes) }}</b><span>电子书容量</span></div>
+    </div>
+
+    <h3>存储位置</h3>
+    <div class="me-card">
+      <button class="me-row path-row" @click="copyPath(storage.dataDir)">
+        <span>电子书文件</span>
+        <span class="me-value path">{{ storage.dataDir || '未提供' }}</span>
+      </button>
+      <button class="me-row path-row" @click="copyPath(storage.metaDir)">
+        <span>书库数据</span>
+        <span class="me-value path">{{ storage.metaDir || '未提供' }}</span>
+      </button>
+      <button class="me-row path-row" @click="copyPath(storage.db)">
+        <span>数据库</span>
+        <span class="me-value path">{{ storage.db || '未提供' }}</span>
+      </button>
+      <p class="muted" style="margin: 8px 0 0">
+        文件和数据都在宿主机上（书库服务挂载的目录），手机里只保留离线副本。点一行可复制路径。
+      </p>
     </div>
 
     <h3>同步</h3>
@@ -251,7 +314,6 @@ onMounted(async () => {
       </button>
     </div>
 
-    <p v-if="result" class="notice" style="margin-top: 14px">{{ result }}</p>
     <p class="me-foot">纸色 · 墨色 · 赭石</p>
   </div>
 </template>

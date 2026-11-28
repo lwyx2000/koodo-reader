@@ -767,6 +767,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api":
             return send_json(self, 200, {
                 "name": "book-library-api",
+                # App「我的」页要告诉用户书和数据到底放在宿主机的哪个目录
+                "storage": {
+                    "dataDir": os.path.abspath(DATA_DIR),
+                    "metaDir": os.path.abspath(META_DIR),
+                    "db": os.path.abspath(DB_PATH),
+                    "covers": os.path.abspath(COVER_DIR),
+                    "apk": os.path.abspath(APK_DIR),
+                },
                 "docs": [
                     "/api/health", "/api/stats", "/api/app/version",
                     "/api/books", "/api/books/batch/enrich", "/api/books/{id}/enrich",

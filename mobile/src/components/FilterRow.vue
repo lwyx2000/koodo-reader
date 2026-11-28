@@ -8,7 +8,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:status', 'update:tag'])
 
-const STATUS_ORDER = ['在读', '想读', '已读']
+const STATUS_ORDER = ['在读', '想读', '已读', '未读过']
 
 const statusCounts = computed(() => {
   const map = {}
@@ -20,7 +20,13 @@ const statusCounts = computed(() => {
 })
 
 const statusList = computed(() => {
-  const out = STATUS_ORDER.filter((s) => statusCounts.value[s]).map((s) => ({ name: s, count: statusCounts.value[s] }))
+  const known = STATUS_ORDER.filter((s) => statusCounts.value[s])
+  // 数据里出现的其它写法（例如「已读完」）跟在后面，不要静默丢掉
+  const extra = Object.keys(statusCounts.value).filter(
+    (s) => !STATUS_ORDER.includes(s) && s !== '未标记'
+  )
+  const names = known.includes('在读') ? [...known, ...extra] : ['在读', ...known, ...extra]
+  const out = names.map((name) => ({ name, count: statusCounts.value[name] || 0 }))
   if (statusCounts.value['未标记']) out.push({ name: '未标记', count: statusCounts.value['未标记'] })
   return out
 })
@@ -45,7 +51,7 @@ function pickTag(name) {
 </script>
 
 <template>
-  <div v-if="statusList.length || tags.length" class="filter-row">
+  <div v-if="books.length && (statusList.length || tags.length)" class="filter-row">
     <button class="chip" :class="{ on: !status }" @click="pickStatus('')">全部</button>
     <button v-for="s in statusList" :key="s.name" class="chip" :class="{ on: status === s.name }" @click="pickStatus(s.name)">
       {{ s.name }}<i>{{ s.count }}</i>

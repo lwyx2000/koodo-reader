@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { api } from '../api'
+import BookTile from '../components/BookTile.vue'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -9,6 +9,10 @@ const props = defineProps({
 })
 const emit = defineEmits(['open', 'import'])
 const list = computed(() => props.books.filter((b) => b.type === 'physical'))
+
+function subtitle(book) {
+  return [book.author, book.publisher].filter(Boolean).join(' · ') || `ISBN ${book.isbn || '—'}`
+}
 </script>
 
 <template>
@@ -35,22 +39,13 @@ const list = computed(() => props.books.filter((b) => b.type === 'physical'))
     </button>
   </div>
 
-  <div v-for="book in list" :key="book.id" class="card book-card" @click="emit('open', book)">
-    <div class="cover-wrap">
-      <img v-if="book.cover_url" class="cover" :src="api.coverUrl(book.cover_url)" alt="" />
-      <div v-else class="cover-ph">ISBN</div>
-    </div>
-    <div class="card-main">
-      <div class="title">{{ book.title }}</div>
-      <div class="meta">{{ book.author || '未知作者' }} · {{ book.publisher || '未知出版社' }}</div>
-      <div class="meta">
-        ISBN {{ book.isbn || '—' }}
-        <span v-if="book.status" class="tag">{{ book.status }}</span>
-        <span v-for="t in (book.tags || []).slice(0, 2)" :key="t" class="tag tag-plain">#{{ t }}</span>
-      </div>
-    </div>
-    <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M9 18l6-6-6-6" />
-    </svg>
+  <div v-else class="book-grid">
+    <BookTile
+      v-for="book in list"
+      :key="book.id"
+      :book="book"
+      :meta="subtitle(book)"
+      @open="emit('open', book)"
+    />
   </div>
 </template>

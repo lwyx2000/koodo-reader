@@ -1,6 +1,6 @@
 {
   "appId": "com.sos.booklibrary",
-  "appName": "书籍管理库",
+  "appName": "拾卷",
   "webDir": "dist",
   "server": {
     "androidScheme": "http",
