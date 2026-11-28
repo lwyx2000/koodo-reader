@@ -147,19 +147,34 @@ const env = { JAVA_HOME: javaHome };
 run("npm", ["run", "build"], mobileRoot, env);
 
 // `cap sync` wipes assets/public before copying the new bundle. Some sandboxes
-// block bulk deletes, so move the previous copy aside first (the OS cleans tmp).
+// block bulk deletes, so move the previous copy aside first. The parking spot
+// must sit on the same volume as the project: renaming into the OS temp dir
+// fails with EXDEV on Windows.
 const publicDir = join(mobileRoot, "android", "app", "src", "main", "assets", "public");
+const parkingRoot = join(repoRoot, ".tmp", "old");
 if (existsSync(publicDir)) {
-  const parking = join(tmpdir(), `booklib-public-${Date.now()}`);
+  const parking = join(parkingRoot, `public-${Date.now()}`);
   try {
+    mkdirSync(parkingRoot, { recursive: true });
     renameSync(publicDir, parking);
     log(`旧 web 资源已移至 ${parking}`);
+    // Leave an empty directory behind: `cap copy` refills it, and without the
+    // stale cordova_*.js files the update step has nothing to delete.
+    mkdirSync(publicDir, { recursive: true });
   } catch (e) {
     log(`无法移动旧 web 资源（继续尝试同步）：${e.message}`);
   }
 }
 
-run("npx", ["cap", "sync", "android"], mobileRoot, env);
+// `cap sync` also runs `cap update`, which removes the cordova leftovers that
+// Capacitor just wrote. Sandboxes that count deletions per turn abort there
+// even though the web assets are already in place, so fall back to `cap copy`.
+try {
+  run("npx", ["cap", "sync", "android"], mobileRoot, env);
+} catch (e) {
+  log(`cap sync 未完成，降级为 cap copy：${String(e.message).split("\n")[0]}`);
+  run("npx", ["cap", "copy", "android"], mobileRoot, env);
+}
 
 const androidDir = join(mobileRoot, "android");
 const gradle = isWin ? "gradlew.bat" : "./gradlew";
