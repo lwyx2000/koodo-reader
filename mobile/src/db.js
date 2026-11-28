@@ -1,0 +1,70 @@
+import localforage from 'localforage'
+
+const books = localforage.createInstance({ name: 'book-library', storeName: 'books' })
+const queue = localforage.createInstance({ name: 'book-library', storeName: 'queue' })
+const meta = localforage.createInstance({ name: 'book-library', storeName: 'meta' })
+const uploads = localforage.createInstance({ name: 'book-library', storeName: 'uploads' })
+
+export function newId() {
+  return 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+}
+
+export async function allBooks() {
+  const out = []
+  await books.iterate((value) => out.push(value))
+  return out.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))
+}
+
+export async function getBook(id) {
+  return books.getItem(id)
+}
+
+export async function saveBook(book, queueChange = true) {
+  const record = { ...book, updated_at: book.updated_at || new Date().toISOString() }
+  await books.setItem(record.id, record)
+  if (queueChange) {
+    await queue.setItem(record.id, { key: record.id, op: 'upsert', book: record })
+  }
+  return record
+}
+
+export async function deleteBook(id) {
+  const book = await books.getItem(id)
+  if (book) {
+    await books.setItem(id, { ...book, deleted: true, updated_at: new Date().toISOString() })
+  }
+  await queue.setItem(id, { key: id, op: 'delete', book: { id } })
+}
+
+export async function pendingChanges() {
+  const out = []
+  await queue.iterate((value) => out.push(value))
+  return out
+}
+
+export async function clearChange(key) {
+  await queue.removeItem(key)
+}
+
+export async function queueUpload(filename, blob, book) {
+  await uploads.setItem(filename, { filename, blob, book })
+  await saveBook(book)
+}
+
+export async function pendingUploads() {
+  const out = []
+  await uploads.iterate((value) => out.push(value))
+  return out
+}
+
+export async function clearUpload(filename) {
+  await uploads.removeItem(filename)
+}
+
+export async function getMeta(key, fallback = '') {
+  return (await meta.getItem(key)) ?? fallback
+}
+
+export async function setMeta(key, value) {
+  await meta.setItem(key, value)
+}

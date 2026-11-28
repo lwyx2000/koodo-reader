@@ -1,42 +1,8 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
-/node_modules
-/.pnp
-.pnp.js
-
-# testing
-/coverage
-
-# production
-#/build
-
-dist/
-
-/build
-/.vscode
-
-# misc
-.DS_Store
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-#.env
-
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-config.js*
-rewrite.sh
-bfg.jar
-kookit.js
-kookit.mjs
-kookit-extra.js
-kookit-extra.mjs
-kookit-extra-browser.js
-kookit-extra-browser.mjs
-
-/server/uploads/*
-
-
+mobile/node_modules/
+mobile/dist/
+mobile/android/.gradle/
+mobile/android/app/build/
+mobile/android/local.properties
+mobile/android/.idea/
+__pycache__/
+*.pyc
