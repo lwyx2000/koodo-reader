@@ -5,7 +5,11 @@ import { api } from '../api'
 const props = defineProps({
   book: { type: Object, required: true },
   /** 副信息：电子书为「作者 · 大小」，实体书为「作者 · 出版社」 */
-  meta: { type: String, default: '' }
+  meta: { type: String, default: '' },
+  /** 格式徽标：EPUB / PDF / MOBI… */
+  format: { type: String, default: '' },
+  /** 文件已缓存到本机，离线也能翻 */
+  cached: { type: Boolean, default: false }
 })
 defineEmits(['open'])
 
@@ -52,7 +56,9 @@ const tags = computed(() => (props.book.tags || []).slice(0, 2))
 
     <div class="tile-meta">
       <span v-if="book.pendingUpload" class="tag">待上传</span>
+      <span v-if="format" class="tag tag-plain">{{ format }}</span>
       <span v-if="book.status" class="tag" :class="{ live: reading }">{{ book.status }}</span>
+      <span v-if="cached" class="tag tag-cached">已缓存</span>
       <span v-if="meta" class="tile-meta-text">{{ meta }}</span>
     </div>
 
