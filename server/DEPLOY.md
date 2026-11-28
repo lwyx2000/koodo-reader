@@ -1,5 +1,38 @@
 # Koodo Reader Web版本部署指南
 
+## 线上地址与发布流程（现行）
+
+| 用途 | 地址 | 说明 |
+| --- | --- | --- |
+| PC 阅读器（书架） | http://192.168.3.53:8101/#/manager/home | `#/manager/empty` 只是空库提示页 |
+| 移动端 API | http://192.168.3.53:8102 | `book-library-api`，书目库在宿主机 `/mnt/mydatac/book-library-meta/library.db` |
+| APK 下载 | http://192.168.3.53:8101/apk/book-library-debug.apk | 同一份文件也由 `:8102/download/` 提供 |
+| 版本信息 | http://192.168.3.53:8101/apk/version.json | App 内升级与 PC 下载卡片都读这里 |
+
+数据落盘位置（容器重建不丢）：
+
+- 电子书文件：`/mnt/mydatac/ebook` → 容器 `/data`、`/data/ebook`
+- 书目库与封面：`/mnt/mydatac/book-library-meta` → `library.db` + `covers/`
+- APK 与版本：`/mnt/mydatac/book-library-apk` → `koodo-web` 只读挂载到 `/usr/share/nginx/html/apk`
+
+发布 Web：
+
+```bash
+npm run build                     # 生成 build/
+# 同步 build/ + nginx.conf + docker-compose.yml 到 /home/sos/apps/koodo-reader-src
+ssh sos@192.168.3.53 'cd /home/sos/apps/koodo-reader-src && docker compose up -d --build --no-deps koodo-web'
+```
+
+发布 APK（APK 不进 git，编译后推送到宿主机目录）：
+
+```bash
+cd mobile && npm run apk           # 读 package.json 的 version / androidVersionCode
+npm run apk:publish                # scp 到 /mnt/mydatac/book-library-apk
+```
+
+Jenkins（`:8082`）的 `Jenkinsfile` 会在带 Android SDK 的节点上自动构建 APK 并分发；
+没有 SDK 的节点跳过该阶段，沿用开发机上传的安装包。
+
 ## 修改内容总结
 
 我们已经对Koodo Reader进行了以下修改，使其能够作为Web服务运行：

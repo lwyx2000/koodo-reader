@@ -14,7 +14,6 @@ import { getStorageLocation } from "../../../utils/common";
 import DatabaseService from "../../../utils/storage/databaseService";
 import { ConfigService } from "../../../assets/lib/kookit-extra-browser.min";
 import AiSetting from "../../../components/settings/AiSetting";
-import MobileAppSetting from "../../../components/settings/MobileAppSetting";
 class SettingDialog extends React.Component<
   SettingInfoProps,
   SettingInfoState
@@ -76,7 +75,6 @@ class SettingDialog extends React.Component<
   render() {
     return (
       <>
-        <MobileAppSetting />
         <AiSetting />
         {this.props.plugins &&
           (this.props.plugins.length === 0 || this.state.isAddNew) && (
