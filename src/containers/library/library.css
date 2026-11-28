@@ -251,6 +251,8 @@ body.sj-focus .manager > .header {
 }
 
 .sj-cover img {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -284,6 +286,7 @@ body.sj-focus .manager > .header {
 
 .sj-card-actions {
   position: absolute;
+  z-index: 2;
   inset: auto 0 0 0;
   display: flex;
   gap: 6px;
@@ -1239,4 +1242,124 @@ body.sj-focus .manager > .header {
   .sj-detail-fields {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------- 状态 / 标签筛选 ---------- */
+
+.sj-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: -6px 0 20px;
+}
+
+.sj-chip-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sj-chip-tags {
+  flex: 1;
+  min-width: 220px;
+}
+
+.sj-chip-label {
+  font-size: 12px;
+  color: var(--dr-ink-muted);
+  opacity: 0.75;
+}
+
+.sj-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(31, 28, 23, 0.12);
+  background: transparent;
+  color: var(--dr-ink-muted);
+  font-size: 12.5px;
+  line-height: 19px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.16s var(--dr-ease), color 0.16s var(--dr-ease),
+    background 0.16s var(--dr-ease);
+}
+
+.sj-chip i {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.55;
+}
+
+.sj-chip:hover {
+  border-color: var(--dr-accent);
+  color: var(--dr-accent);
+}
+
+.sj-chip.is-on {
+  background: var(--dr-accent-soft);
+  border-color: transparent;
+  color: var(--dr-accent);
+  font-weight: 500;
+}
+
+.sj-chip.is-on i {
+  opacity: 0.75;
+}
+
+.sj-chip.is-clear {
+  margin-left: auto;
+  border-style: dashed;
+}
+
+/* ---------- 阅读进度 ---------- */
+
+.sj-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.sj-progress-bar {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(31, 28, 23, 0.09);
+  overflow: hidden;
+}
+
+.sj-progress-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--dr-accent);
+  transition: width 0.3s var(--dr-ease);
+}
+
+.sj-progress-text {
+  font-size: 11px;
+  color: var(--dr-ink-muted);
+  white-space: nowrap;
+}
+
+.sj-progress-text.done {
+  color: var(--dr-accent);
+}
+
+.sj-row .sj-progress {
+  width: 92px;
+  margin-top: 0;
+}
+
+.sj-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }

@@ -88,3 +88,12 @@ export function coverLetter(title: string) {
   if (!clean) return "书";
   return clean.slice(0, 1).toUpperCase();
 }
+
+/** 进度文案：0 时不显示，接近读完直接说「已读完」 */
+export function progressText(book: ServerBook) {
+  const pct = Number(book.progress || 0);
+  if (!pct) return "";
+  if (pct >= 99.5) return "已读完";
+  if (pct < 1) return "不到 1%";
+  return `${Math.round(pct)}%`;
+}

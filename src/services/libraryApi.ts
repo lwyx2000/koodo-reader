@@ -22,6 +22,10 @@ export interface ServerBook {
   created_at?: string;
   updated_at?: string;
   deleted?: boolean;
+  /** 阅读进度 0-100，来自服务端 progress 表 */
+  progress?: number;
+  progress_at?: string | null;
+  progress_location?: string | null;
 }
 
 export interface LibraryStats {
@@ -40,6 +44,8 @@ export interface LibraryStats {
   ebookWithFile: number;
   withIsbn: number;
   withCover: number;
+  inProgress?: number;
+  finished?: number;
   generatedAt?: string;
 }
 
@@ -143,6 +149,48 @@ export function enrichBook(id: string) {
   return request<EnrichResult>(`/books/${encodeURIComponent(id)}/enrich`, {
     method: "POST",
   });
+}
+
+export interface EnrichAllResult {
+  scanned: number;
+  total: number;
+  remaining: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+  items: { id: string; title?: string; updated?: string[]; error?: string }[];
+}
+
+/** 批量补封面与元数据；默认只处理缺封面/缺作者/标题还是文件名的书 */
+export function enrichAll(mode: "missing" | "force" = "missing", limit = 50) {
+  return request<EnrichAllResult>("/books/batch/enrich", {
+    method: "POST",
+    body: JSON.stringify({ mode, limit }),
+  });
+}
+
+export interface ProgressItem {
+  book_id: string;
+  percentage: number;
+  location?: string | null;
+  updated_at: string;
+}
+
+/**
+ * 上报阅读进度。服务端按 updated_at 做后写覆盖，
+ * 因此多端同时读同一本书时不会把进度往回退。
+ */
+export function saveProgress(items: ProgressItem[]) {
+  return request<{ applied: string[] }>("/progress", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
+}
+
+export function getProgress(since?: string) {
+  return request<{ progress: ProgressItem[] }>(
+    `/progress${since ? `?since=${encodeURIComponent(since)}` : ""}`
+  );
 }
 
 export function health() {

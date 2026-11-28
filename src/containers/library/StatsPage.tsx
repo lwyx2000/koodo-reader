@@ -87,6 +87,21 @@ export default function StatsPage() {
               <strong>{stats?.withIsbn ?? 0}</strong>
               <em>本</em>
             </div>
+            <div className="sj-stat">
+              <span>正在读</span>
+              <strong>{stats?.inProgress ?? 0}</strong>
+              <em>本</em>
+            </div>
+            <div className="sj-stat">
+              <span>已读完</span>
+              <strong>{stats?.finished ?? 0}</strong>
+              <em>本</em>
+            </div>
+            <div className="sj-stat">
+              <span>有封面的书</span>
+              <strong>{stats?.withCover ?? 0}</strong>
+              <em>本</em>
+            </div>
           </div>
 
           <div className="sj-panel">

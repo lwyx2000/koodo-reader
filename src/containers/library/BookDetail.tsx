@@ -8,7 +8,7 @@ import {
   enrichBook,
   formatSize,
 } from "../../services/libraryApi";
-import { coverLetter } from "./hooks";
+import { coverLetter, progressText } from "./hooks";
 
 interface Props {
   book: ServerBook;
@@ -41,6 +41,8 @@ export default function BookDetail({
     { label: "ISBN", value: book.isbn },
     { label: "页数", value: book.pages },
     { label: "状态", value: book.status },
+    { label: "阅读进度", value: progressText(book) || "还没开始读" },
+    { label: "标签", value: (book.tags || []).join("、") },
     { label: "文件", value: book.filename },
     { label: "大小", value: book.filename ? formatSize(book.filesize) : "" },
   ];

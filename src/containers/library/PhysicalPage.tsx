@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import PageShell from "./PageShell";
 import BookDialog from "./BookDialog";
+import FilterBar, { applyFilters } from "./FilterBar";
 import { useServerBooks, matches, coverLetter } from "./hooks";
 import type { ServerBook } from "../../services/libraryApi";
 import { bookCoverUrl, deleteBook } from "../../services/libraryApi";
@@ -12,11 +13,17 @@ export default function PhysicalPage() {
   const { books, loading, error, reload } = useServerBooks("physical");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("recent");
+  const [status, setStatus] = useState("");
+  const [tag, setTag] = useState("");
   const [editing, setEditing] = useState<ServerBook | null>(null);
   const [adding, setAdding] = useState(false);
 
   const list = useMemo(() => {
-    const filtered = books.filter((b) => matches(b, query));
+    const filtered = applyFilters(
+      books.filter((b) => matches(b, query)),
+      status,
+      tag
+    );
     const sorted = [...filtered];
     if (sort === "title") {
       sorted.sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN"));
@@ -26,7 +33,9 @@ export default function PhysicalPage() {
       );
     }
     return sorted;
-  }, [books, query, sort]);
+  }, [books, query, sort, status, tag]);
+
+  const filtering = !!query || !!status || !!tag;
 
   const handleDelete = async (book: ServerBook) => {
     if (!window.confirm(`确定要移除《${book.title}》吗？`)) return;
@@ -63,6 +72,15 @@ export default function PhysicalPage() {
           </button>
         </>
       }
+      filters={
+        <FilterBar
+          books={books}
+          status={status}
+          onStatus={setStatus}
+          tag={tag}
+          onTag={setTag}
+        />
+      }
       toolbar={
         <>
           <div className="sj-search">
@@ -87,7 +105,7 @@ export default function PhysicalPage() {
             <option value="author">按作者</option>
           </select>
           <span className="sj-badge grey">
-            {query ? `筛选出 ${list.length} 本` : `${books.length} 本实体书`}
+            {filtering ? `筛选出 ${list.length} 本` : `${books.length} 本实体书`}
           </span>
         </>
       }
@@ -132,13 +150,13 @@ export default function PhysicalPage() {
               <path d="M8 8h7M8 11.5h5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
           </div>
-          <h3>{query ? "没有匹配的实体书" : "还没有录入实体书"}</h3>
+          <h3>{filtering ? "没有匹配的实体书" : "还没有录入实体书"}</h3>
           <p>
-            {query
-              ? "换个关键词试试。"
+            {filtering
+              ? "换个关键词，或清空状态 / 标签筛选试试。"
               : "输入书背的 ISBN 就能自动带出书名、作者、出版社；也可以用手机 App 扫码入库，两边数据是同一份。"}
           </p>
-          {!query && (
+          {!filtering && (
             <button
               className="sj-btn primary"
               style={{ marginTop: 12 }}
@@ -166,6 +184,15 @@ export default function PhysicalPage() {
                     .filter(Boolean)
                     .join(" · ") || "未填写作者与出版信息"}
                 </div>
+                {(book.tags || []).length ? (
+                  <div className="sj-row-tags">
+                    {(book.tags || []).map((t) => (
+                      <span key={t} className="sj-badge grey">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </div>
               <div className="sj-row-col mono">{book.isbn || "—"}</div>
               <div className="sj-row-col">

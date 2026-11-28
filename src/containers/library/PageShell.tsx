@@ -8,6 +8,7 @@ interface Props {
   sub?: React.ReactNode;
   actions?: React.ReactNode;
   toolbar?: React.ReactNode;
+  filters?: React.ReactNode;
   isCollapsed?: boolean;
   children: React.ReactNode;
 }
@@ -17,6 +18,7 @@ const PageShell: React.FC<Props> = ({
   sub,
   actions,
   toolbar,
+  filters,
   isCollapsed,
   children,
 }) => {
@@ -39,6 +41,7 @@ const PageShell: React.FC<Props> = ({
           </div>
         </div>
         {toolbar ? <div className="sj-toolbar">{toolbar}</div> : null}
+        {filters}
         {children}
       </div>
     </div>
