@@ -112,6 +112,7 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
     }
     let isPrev = false;
     let isNext = false;
+    let scrollStep = 0;
     switch (event.key) {
       case "ArrowLeft":
       case "PageUp":
@@ -122,8 +123,27 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
       case " ":
         isNext = true;
         break;
+      case "ArrowUp":
+        scrollStep = -1;
+        break;
+      case "ArrowDown":
+        scrollStep = 1;
+        break;
       default:
         return;
+    }
+    if (scrollStep) {
+      // 上下箭头优先当滚动条用：滚动模式下列表式长页最自然
+      const area = document.getElementById("page-area");
+      if (area && area.scrollHeight - area.clientHeight > 8) {
+        event.preventDefault();
+        const step = Math.max(120, Math.round(area.clientHeight * 0.82));
+        area.scrollBy({ top: scrollStep * step, behavior: "smooth" });
+        return;
+      }
+      // 分页模式没有可滚动区域，退回成上一页/下一页
+      isPrev = scrollStep < 0;
+      isNext = scrollStep > 0;
     }
     if (lock) return;
     lock = true;

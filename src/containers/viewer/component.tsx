@@ -7,6 +7,11 @@ import Background from "../../components/background";
 import toast from "react-hot-toast";
 import StyleUtil from "../../utils/reader/styleUtil";
 import { applyReaderTheme } from "../../utils/reader/readerTheme";
+import {
+  flushProgress,
+  pullProgress,
+  reportProgress,
+} from "../../utils/reader/readerProgress";
 import "./index.css";
 import { HtmlMouseEvent } from "../../utils/reader/mouseEvent";
 import ImageViewer from "../../components/imageViewer";
@@ -26,6 +31,7 @@ let lock = false; //prevent from clicking too fasts
 
 class Viewer extends React.Component<ViewerProps, ViewerState> {
   lock: boolean;
+  scrollTimer: any;
   constructor(props: ViewerProps) {
     super(props);
     this.state = {
@@ -81,6 +87,24 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
     window.addEventListener("resize", () => {
       BookUtil.reloadBooks();
     });
+    // 滚动模式下滚动不会触发 rendered，需要自己记录位置
+    this.bindScrollTracking();
+  }
+  bindScrollTracking = () => {
+    const area = document.getElementById("page-area");
+    if (!area) return;
+    area.addEventListener("scroll", this.handlePageScroll, { passive: true });
+  };
+  handlePageScroll = () => {
+    if (this.scrollTimer) clearTimeout(this.scrollTimer);
+    this.scrollTimer = setTimeout(() => this.handleLocation(), 700);
+  };
+  componentWillUnmount() {
+    if (this.scrollTimer) clearTimeout(this.scrollTimer);
+    const area = document.getElementById("page-area");
+    if (area) area.removeEventListener("scroll", this.handlePageScroll);
+    // 关页面/回书库时把最后一条进度立刻推上去，别等节流窗口
+    flushProgress();
   }
 
   handleHighlight = async (rendition: any) => {
@@ -190,6 +214,8 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
     StyleUtil.addDefaultCss();
     rendition.tsTransform();
     // rendition.setStyle(StyleUtil.getCustomCss());
+    // 别的端读到更后面时先把本机记录更新过来，下面 goToPosition 才会跳对位置
+    await pullProgress(this.props.currentBook);
     let bookLocation: {
       text: string;
       count: string;
@@ -285,11 +311,15 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       return;
     }
     let position = this.props.htmlBook.rendition.getPosition();
+    if (!position || typeof position !== "object") return;
+    const record = { ...(position as any), savedAt: Date.now() };
     ConfigService.setObjectConfig(
       this.props.currentBook.key,
-      position,
+      record,
       "recordLocation"
     );
+    // 同步一份到书库服务，App 与其它电脑都能看到读到哪儿了
+    reportProgress(this.props.currentBook, record);
   };
   handleBindGesture = () => {
     let doc = getIframeDoc();

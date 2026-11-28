@@ -32,7 +32,8 @@ export function toBookModel(book: ServerBook): Book | null {
     book.pages || 0,
     key,
     "utf-8",
-    null
+    null,
+    book.id
   );
 }
 
