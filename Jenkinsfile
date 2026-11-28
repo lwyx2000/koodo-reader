@@ -68,6 +68,7 @@ pipeline {
                         set -e
                         cd /home/sos/apps/koodo-reader-src
                         mkdir -p /mnt/mydatac/ebook
+                        mkdir -p /mnt/mydatac/book-library-apk
                         docker compose build
                         docker compose up -d --force-recreate --remove-orphans
                         echo "--- running containers ---"

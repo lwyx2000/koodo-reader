@@ -11,6 +11,10 @@ services:
     container_name: koodo-web
     ports:
       - "8101:80"
+    volumes:
+      # APK 与 version.json 由 book-library-api 写入该宿主目录；
+      # koodo-web 只读挂载，供设置页 /apk/ 下载，换包无需重建镜像
+      - /mnt/mydatac/book-library-apk:/usr/share/nginx/html/apk:ro
     depends_on:
       koodo-server:
         condition: service_healthy
