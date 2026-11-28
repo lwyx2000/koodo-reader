@@ -1,7 +1,7 @@
 import React from "react";
 import { SettingInfoProps, SettingInfoState } from "./interface";
 import { Trans } from "react-i18next";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import _ from "underscore";
 import { themeList } from "../../../constants/themeList";
 import toast from "react-hot-toast";

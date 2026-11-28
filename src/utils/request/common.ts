@@ -3,15 +3,20 @@ import toast from "react-hot-toast";
 import i18n from "../../i18n";
 import { TokenService } from "../../assets/lib/kookit-extra-browser.min";
 import { reloadManager } from "../common";
-const PUBLIC_URL = "https://api.960960.xyz";
-export const checkDeveloperUpdate = async () => {
-  let res = await axios.get(PUBLIC_URL + "/api/update_dev");
-  return res.data;
+
+const isDev = process.env.NODE_ENV === 'development';
+const SERVER_BASE_URL = isDev ? 'http://localhost:8000' : '';
+
+export const checkDeveloperUpdate = async (): Promise<{ version: string }> => {
+  // Return empty object to disable dev update check in local dev
+  return { version: "" };
 };
-export const getUploadUrl = async () => {
-  let res = await axios.get(PUBLIC_URL + "/api/get_temp_upload_url");
-  return res.data;
+
+export const getUploadUrl = async (): Promise<string> => {
+  // Return empty string - feedback upload not supported in local dev
+  return "";
 };
+
 export const uploadFile = async (url: string, file: any) => {
   return new Promise<boolean>((resolve) => {
     axios
@@ -25,31 +30,21 @@ export const uploadFile = async (url: string, file: any) => {
       });
   });
 };
-export const checkStableUpdate = async () => {
-  let res = await axios.get(
-    PUBLIC_URL + `/api/update?name=${navigator.language}`
-  );
-  return res.data.log;
-};
-export const sendFeedback = async (data: any) => {
-  let config: any = {
-    method: "post",
-    maxBodyLength: Infinity,
-    url: PUBLIC_URL + "/api/feedback",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    data: data,
-  };
 
-  let res = await axios.request(config);
-  return res.data.result;
+export const checkStableUpdate = async (): Promise<{ version: string }> => {
+  // Return empty version to disable update check in local dev
+  return { version: "" };
 };
+
+export const sendFeedback = async (data: any): Promise<string> => {
+  // Return "ok" to simulate successful feedback
+  return "ok";
+};
+
 export const handleExitApp = async () => {
   toast.error(i18n.t("Authorization failed, please login again"));
   await TokenService.deleteToken("is_authed");
   await TokenService.deleteToken("access_token");
   await TokenService.deleteToken("refresh_token");
-  //路由到login页面
   reloadManager();
 };

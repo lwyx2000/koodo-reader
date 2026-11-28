@@ -9,4 +9,9 @@ export interface NoteListProps {
 }
 export interface NoteListState {
   tag: string[];
+  useServerNotes: boolean;
+  serverNotes: NoteModel[];
+  serverSkip: string;
+  serverLimit: string;
+  isServerLoading: boolean;
 }

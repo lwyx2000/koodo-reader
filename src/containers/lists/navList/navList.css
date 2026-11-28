@@ -72,3 +72,70 @@
   float: left;
   margin-left: 5px;
 }
+.bookmark-edit-icon {
+  position: absolute;
+  top: 10px;
+  right: 25px;
+  cursor: pointer;
+  opacity: 0.7;
+  font-size: 14px;
+}
+.note-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 12px;
+}
+.note-filter-select {
+  height: 26px;
+  border-radius: 5px;
+  padding: 0 6px;
+}
+.note-filter-input {
+  height: 26px;
+  border-radius: 5px;
+  padding: 0 6px;
+  width: 80px;
+}
+.note-filter-button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 12px;
+}
+.note-filter-button.secondary {
+  opacity: 0.7;
+}
+.bookmark-edit-dialog {
+  position: absolute;
+  right: 12px;
+  top: 60px;
+  width: 200px;
+  padding: 10px;
+  border-radius: 6px;
+  z-index: 20;
+}
+.bookmark-edit-title {
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+.bookmark-edit-row {
+  margin-bottom: 6px;
+}
+.bookmark-edit-input {
+  width: 100%;
+  height: 26px;
+  border-radius: 5px;
+  padding: 0 6px;
+  box-sizing: border-box;
+}
+.bookmark-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}

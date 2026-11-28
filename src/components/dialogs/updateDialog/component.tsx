@@ -6,7 +6,7 @@ import { Trans } from "react-i18next";
 import Lottie from "react-lottie";
 import animationNew from "../../../assets/lotties/new.json";
 import { openExternalUrl, WEBSITE_URL } from "../../../utils/common";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { sleep } from "../../../utils/common";
 import { checkStableUpdate } from "../../../utils/request/common";
 import {

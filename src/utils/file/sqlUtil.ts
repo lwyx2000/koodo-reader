@@ -1,4 +1,4 @@
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { SqlStatement } from "../../assets/lib/kookit-extra-browser.min";
 declare var window: any;
 function addColonToKeys(obj: any): any {

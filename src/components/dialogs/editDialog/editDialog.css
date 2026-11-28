@@ -1,10 +1,10 @@
 .edit-dialog-container {
   width: 309px;
-  height: 189px;
+  height: 260px;
   opacity: 1;
   position: absolute;
   left: calc(50% - 155px);
-  top: calc(50% - 95px);
+  top: calc(50% - 130px);
   z-index: 10;
   animation: popup 0.1s ease-in-out 0s 1;
   border-radius: 5px;
@@ -68,13 +68,38 @@
   font-size: 15px;
   border-radius: 5px;
 }
+.edit-dialog-book-desc-container {
+  width: 100%;
+  font-size: 15px;
+  line-height: 14px;
+  opacity: 1;
+  position: absolute;
+  top: 135px;
+}
+.edit-dialog-book-desc-text {
+  width: 50px;
+  float: left;
+  margin-left: 25px;
+  margin-top: 7px;
+}
+.edit-dialog-book-desc-box {
+  float: left;
+  width: 210px;
+  height: 60px;
+  opacity: 1;
+  box-sizing: border-box;
+  padding: 5px;
+  font-size: 13px;
+  border-radius: 5px;
+  resize: none;
+}
 .edit-dialog-cancel {
   width: 60px;
   height: 26px;
   opacity: 1;
   position: absolute;
   left: 147px;
-  top: 144px;
+  top: 218px;
 
   font-size: 13px;
   border-radius: 5px;
@@ -89,7 +114,7 @@
   opacity: 1;
   position: absolute;
   left: 220px;
-  top: 144px;
+  top: 218px;
   font-size: 13px;
   border-radius: 5px;
   line-height: 30px;

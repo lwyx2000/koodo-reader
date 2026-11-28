@@ -10,11 +10,11 @@ import animationSuccess from "../../../assets/lotties/success.json";
 import packageInfo from "../../../../package.json";
 import _ from "underscore";
 import toast from "react-hot-toast";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { TokenService } from "../../../assets/lib/kookit-extra-browser.min";
 import { checkStableUpdate } from "../../../utils/request/common";
 import DatabaseService from "../../../utils/storage/databaseService";
-import { upgradePro } from "../../../utils/file/common";
+
 const successOptions = {
   loop: false,
   autoplay: true,
@@ -51,10 +51,6 @@ class BackupDialog extends React.Component<
     this.props.handleLoadingDialog(false);
     this.showMessage("Execute successful");
     this.props.handleFetchBooks();
-    let books = await DatabaseService.getAllRecords("books");
-    if (this.props.isAuthed) {
-      await upgradePro(books);
-    }
     setTimeout(() => {
       this.props.history.push("/manager/home");
     }, 1000);
@@ -129,13 +125,6 @@ class BackupDialog extends React.Component<
       );
       return;
     }
-    if (
-      driveList.find((item) => item.value === event.target.value)?.isPro &&
-      !this.props.isAuthed
-    ) {
-      toast(this.props.t("This feature is not available in the free version"));
-      return;
-    }
     if (event.target.value === "add") {
       toast(this.props.t("Please add data source in the setting"));
       return;
@@ -179,9 +168,7 @@ class BackupDialog extends React.Component<
                         key={item.value}
                         className="lang-setting-option"
                       >
-                        {this.props.t(item.label) +
-                          " " +
-                          (item.isPro ? "(Pro)" : "")}
+                        {this.props.t(item.label)}
                       </option>
                     ))}
                 </select>
@@ -228,9 +215,7 @@ class BackupDialog extends React.Component<
                         key={item.value}
                         className="lang-setting-option"
                       >
-                        {this.props.t(item.label) +
-                          " " +
-                          (item.isPro ? "(Pro)" : "")}
+                        {this.props.t(item.label)}
                       </option>
                     ))}
                 </select>

@@ -1,4 +1,4 @@
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import BookModel from "../../models/Book";
 import { getStorageLocation } from "../common";
 import { Buffer } from "buffer";

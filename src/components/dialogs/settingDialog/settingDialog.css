@@ -181,6 +181,57 @@
   margin-right: 25px;
   line-height: 15px;
 }
+.server-stats-grid {
+  display: flex;
+  gap: 12px;
+  margin: 6px 25px 10px;
+  font-size: 12px;
+}
+.server-stats-item {
+  opacity: 0.8;
+}
+.server-tags-list {
+  margin: 6px 25px 10px;
+}
+.server-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.server-tag-name {
+  font-size: 13px;
+  min-width: 80px;
+}
+.server-tag-input {
+  height: 26px;
+  border-radius: 5px;
+  padding: 0 6px;
+  width: 120px;
+}
+.server-tag-color {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: none;
+}
+.server-tag-color-preview {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+.setting-delete-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 25px 10px;
+}
+.setting-delete-input {
+  height: 26px;
+  border-radius: 5px;
+  padding: 0 6px;
+  width: 140px;
+}
 .setting-dialog-new-plugin {
   position: absolute;
   bottom: 20px;

@@ -2,7 +2,7 @@ import {
   ConfigService,
   TokenService,
 } from "../../assets/lib/kookit-extra-browser.min";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import localforage from "localforage";
 import BookModel from "../../models/Book";
 import toast from "react-hot-toast";
@@ -19,10 +19,10 @@ import axios, { AxiosError } from "axios";
 declare var window: any;
 
 // 服务器API配置
-// 在开发模式下使用3001端口，生产模式使用当前域名
+// 在开发模式下使用8000端口（Python FastAPI），生产模式使用当前域名
 const isDev = process.env.NODE_ENV === 'development';
 const SERVER_BASE_URL = process.env.REACT_APP_SERVER_URL || 
-                        (isDev ? 'http://localhost:3001' : window.location.origin);
+                        (isDev ? 'http://localhost:8000' : window.location.origin);
 const BOOKS_API_ENDPOINT = "/api/books";
 
 // 调试信息
@@ -30,7 +30,7 @@ console.log(`Using server: ${SERVER_BASE_URL}`);
 console.log(`Environment: ${process.env.NODE_ENV}`);
 
 class BookUtil {
-  static addBook(key: string, format: string, buffer: ArrayBuffer) {
+  static addBook(key: string, format: string, buffer: ArrayBuffer, name?: string, author?: string) {
     // for both original books and cached boks
 
     if (isElectron) {
@@ -51,7 +51,7 @@ class BookUtil {
       }
     } else {
       // 上传到服务器而不是本地存储
-      this.uploadBookToServer(key, format, buffer);
+      this.uploadBookToServer(key, format, buffer, name, author);
       this.uploadBook(key, format);
     }
   }
@@ -489,7 +489,7 @@ class BookUtil {
   }
 
   // 新增的服务器端书籍操作方法
-  static async uploadBookToServer(key: string, format: string, buffer: ArrayBuffer) {
+  static async uploadBookToServer(key: string, format: string, buffer: ArrayBuffer, name?: string, author?: string) {
     try {
       const formData = new FormData();
       const blob = new Blob([buffer], {
@@ -498,6 +498,13 @@ class BookUtil {
       formData.append('file', blob, `${key}.${format.toLowerCase()}`);
       formData.append('key', key);
       formData.append('format', format.toLowerCase());
+      formData.append('fetch_rating', 'true');
+      if (name) {
+        formData.append('name', name);
+      }
+      if (author) {
+        formData.append('author', author);
+      }
 
       console.log(`Uploading book to ${SERVER_BASE_URL}${BOOKS_API_ENDPOINT}/upload`);
       console.log(`File name: ${key}.${format.toLowerCase()}`);
@@ -556,17 +563,7 @@ class BookUtil {
       }
       
       toast.error(errorMessage);
-      
-      // 如果服务器上传失败，回退到本地存储
-      try {
-        await localforage.setItem(key, buffer);
-        toast.success(i18n.t('Saved to browser storage as fallback'));
-        return false;
-      } catch (storageError) {
-        console.error('Error saving to local storage:', storageError);
-        toast.error(i18n.t('Failed to save locally, storage may be full'));
-        return false;
-      }
+      return false;
     }
   }
 

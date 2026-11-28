@@ -569,5 +569,19 @@
   "S3 Compatible": "S3 兼容",
   "This feature is only available in the developer version": "本功能仅支持开发版",
   "Paste the code of the plugin here, check out document to learn how to get more plugins": "将插件的代码粘贴在这里，查看帮助文档了解如何获取更多插件",
-  "Full screen": "全屏模式"
+  "Full screen": "全屏模式",
+  "Refresh rating": "刷新评分",
+  "Rating": "评分",
+  "Download successful": "下载成功",
+  "Server status": "服务器状态",
+  "Refresh": "刷新",
+  "Book tags": "书籍标签",
+  "Delete setting": "删除设置项",
+  "Setting key": "设置项键名",
+  "Label": "标签",
+  "Percentage": "百分比",
+  "Tag": "标签",
+  "All": "全部",
+  "Server": "服务器",
+  "Limit": "数量"
 }

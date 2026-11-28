@@ -1,5 +1,5 @@
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { getIframeDoc, getIframeWin } from "./docUtil";
 import { handleExitFullScreen, handleFullScreen, sleep } from "../common";
 import Hammer from "hammerjs";

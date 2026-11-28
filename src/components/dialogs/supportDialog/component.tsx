@@ -16,7 +16,7 @@ import {
   TokenService,
 } from "../../../assets/lib/kookit-extra-browser.min";
 import toast from "react-hot-toast";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import {
   checkStableUpdate,
   handleExitApp,

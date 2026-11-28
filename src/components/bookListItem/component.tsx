@@ -6,7 +6,7 @@ import { withRouter } from "react-router-dom";
 import EmptyCover from "../emptyCover";
 import BookUtil from "../../utils/file/bookUtil";
 import ActionDialog from "../dialogs/actionDialog";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import toast from "react-hot-toast";
 import CoverUtil from "../../utils/file/coverUtil";
 import { saveAs } from "file-saver";

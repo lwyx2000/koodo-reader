@@ -98,6 +98,7 @@ export function handleNoteSortCode(noteSortCode: {
 
 export function handleFetchBooks() {
   return (dispatch: Dispatch) => {
+    DatabaseService.clearBooksCache();
     DatabaseService.getAllRecords("books").then((value) => {
       let bookArr: any = value;
       let keyArr = ConfigService.getAllListConfig("deletedBooks");

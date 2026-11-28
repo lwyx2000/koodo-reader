@@ -1,5 +1,5 @@
 import Plugin from "../models/Plugin";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import SparkMD5 from "spark-md5";
 import {
   BookHelper,
@@ -30,26 +30,7 @@ export const calculateFileMD5 = (file: File): Promise<string> => {
   });
 };
 export const fetchFileFromPath = (filePath: string) => {
-  return new Promise<File>((resolve) => {
-    const fs = window.require("fs");
-
-    fs.readFile(filePath, (err, data) => {
-      if (err) {
-        console.error(err);
-        return;
-      }
-      const file = new File(
-        [data],
-        window.navigator.platform.indexOf("Win") > -1
-          ? filePath.split("\\").reverse()[0]
-          : filePath.split("/").reverse()[0],
-        {
-          lastModified: new Date().getTime(),
-        }
-      );
-      resolve(file);
-    });
-  });
+  return Promise.reject(new Error("fetchFileFromPath is not available in web version"));
 };
 
 export const sleep = (time: number) => {

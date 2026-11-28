@@ -10,7 +10,7 @@ import {
   sleep,
   WEBSITE_URL,
 } from "../../utils/common";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import toast from "react-hot-toast";
 import TTSUtil from "../../utils/reader/ttsUtil";
 import "./textToSpeech.css";

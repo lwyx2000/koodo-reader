@@ -43,10 +43,16 @@ class ActionDialog extends React.Component<
     this.props.handleActionDialog(false);
   };
   handleRestoreBook = () => {
-    ConfigService.deleteListConfig(this.props.currentBook.key, "deletedBooks");
-    this.props.handleActionDialog(false);
-    toast.success(this.props.t("Restore successful"));
-    this.props.handleFetchBooks();
+    DatabaseService.restoreBook(this.props.currentBook.key).then((success) => {
+      if (success) {
+        ConfigService.deleteListConfig(this.props.currentBook.key, "deletedBooks");
+        this.props.handleActionDialog(false);
+        toast.success(this.props.t("Restore successful"));
+        this.props.handleFetchBooks();
+      } else {
+        toast.error(this.props.t("Change failed"));
+      }
+    });
   };
   handleLoveBook = () => {
     ConfigService.setListConfig(this.props.currentBook.key, "favoriteBooks");
@@ -80,8 +86,8 @@ class ActionDialog extends React.Component<
     try {
       const book = this.props.currentBook;
       const format = book.format.toLowerCase();
-      
-      await DatabaseService.deleteRecord(book.key, "books");
+
+      await DatabaseService.deleteBookHard(book.key);
       await BookUtil.deleteBook(book.key, format);
       CoverUtil.deleteCover(book.key);
       await BookUtil.deleteBook("cache-" + book.key, "zip");

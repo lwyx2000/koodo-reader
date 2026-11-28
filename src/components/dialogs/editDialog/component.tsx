@@ -18,8 +18,14 @@ class EditDialog extends React.Component<EditDialogProps, EditDialogState> {
     const authorBox: HTMLInputElement = document.querySelector(
       ".edit-dialog-book-author-box"
     ) as HTMLInputElement;
+    const descBox: HTMLTextAreaElement = document.querySelector(
+      ".edit-dialog-book-desc-box"
+    ) as HTMLTextAreaElement;
     nameBox.value = this.props.currentBook.name;
     authorBox.value = this.props.currentBook.author;
+    if (descBox) {
+      descBox.value = this.props.currentBook.description || "";
+    }
   }
 
   handleCancel = () => {
@@ -34,14 +40,27 @@ class EditDialog extends React.Component<EditDialogProps, EditDialogState> {
       ".edit-dialog-book-author-box"
     ) as HTMLInputElement;
     let author = authorBox.value;
+    const descBox: HTMLTextAreaElement = document.querySelector(
+      ".edit-dialog-book-desc-box"
+    ) as HTMLTextAreaElement;
+    let description = descBox ? descBox.value : "";
     this.props.currentBook.name = name;
     this.props.currentBook.author = author;
-    DatabaseService.updateRecord(this.props.currentBook, "books").then(() => {
-      this.props.handleEditDialog(false);
-      this.props.handleFetchBooks();
+    this.props.currentBook.description = description;
+    DatabaseService.updateBookInfo(this.props.currentBook.key, {
+      name,
+      author,
+      description
+    }).then((success) => {
+      if (success) {
+        this.props.handleEditDialog(false);
+        this.props.handleFetchBooks();
+        toast.success(this.props.t("Edition successful"));
+        this.props.handleActionDialog(false);
+      } else {
+        toast.error(this.props.t("Change failed"));
+      }
     });
-    toast.success(this.props.t("Edition successful"));
-    this.props.handleActionDialog(false);
   };
   render() {
     return (
@@ -60,6 +79,12 @@ class EditDialog extends React.Component<EditDialogProps, EditDialogState> {
             <Trans>Author</Trans>
           </div>
           <input className="edit-dialog-book-author-box" />
+        </div>
+        <div className="edit-dialog-book-desc-container">
+          <div className="edit-dialog-book-desc-text">
+            <Trans>Description</Trans>
+          </div>
+          <textarea className="edit-dialog-book-desc-box" />
         </div>
         <div className="add-dialog-button-container">
           <div

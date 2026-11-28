@@ -11,7 +11,14 @@ export interface NavListProps {
   currentTab: string;
   t: (title: string) => string;
   handleShowBookmark: (isShowBookmark: boolean) => void;
+  handleFetchBookmarks: () => void;
 }
 export interface NavListState {
   deleteIndex: number;
+  editingBookmarkId: string | null;
+  editingLabel: string;
+  editingPercentage: string;
+  filterColor: string;
+  filterTag: string;
+  filteredNotes: NoteModel[] | null;
 }

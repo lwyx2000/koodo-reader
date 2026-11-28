@@ -15,7 +15,7 @@ import {
   ConfigService,
   LoginHelper,
 } from "../../assets/lib/kookit-extra-browser.min";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { driveList } from "../../constants/driveList";
 import { getUserRequest, loginRegister } from "../../utils/request/user";
 import SettingDialog from "../../components/dialogs/settingDialog";

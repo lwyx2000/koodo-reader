@@ -6,3 +6,15 @@
   height: calc(100% - 75px);
   overflow: hidden;
 }
+.note-server-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 12px;
+}
+.note-server-input {
+  height: 26px;
+  border-radius: 5px;
+  padding: 0 6px;
+  width: 60px;
+}

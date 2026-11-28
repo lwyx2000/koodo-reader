@@ -1,5 +1,5 @@
 import BookUtil from "./bookUtil";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { getStorageLocation } from "../common";
 import CoverUtil from "./coverUtil";
 import { CommonTool } from "../../assets/lib/kookit-extra-browser.min";

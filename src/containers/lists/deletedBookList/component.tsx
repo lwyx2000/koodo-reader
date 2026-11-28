@@ -126,15 +126,20 @@ class BookList extends React.Component<BookListProps, BookListState> {
       return;
     }
 
-    this.props.selectedBooks.forEach(bookKey => {
-      ConfigService.deleteListConfig(bookKey, "deletedBooks");
+    Promise.all(
+      this.props.selectedBooks.map((bookKey) =>
+        DatabaseService.restoreBook(bookKey)
+      )
+    ).then(() => {
+      this.props.selectedBooks.forEach((bookKey) => {
+        ConfigService.deleteListConfig(bookKey, "deletedBooks");
+      });
+      this.props.handleSelectedBooks([]);
+      this.props.handleSelectBook(false);
+      this.setState({ isMultiSelect: false });
+      toast.success(this.props.t("Restore successful"));
+      this.props.handleFetchBooks();
     });
-    
-    this.props.handleSelectedBooks([]);
-    this.props.handleSelectBook(false);
-    this.setState({ isMultiSelect: false });
-    toast.success(this.props.t("Restore successful"));
-    this.props.handleFetchBooks();
   };
 
   // 切换多选模式

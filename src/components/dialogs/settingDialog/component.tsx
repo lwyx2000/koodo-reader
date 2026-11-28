@@ -5,7 +5,7 @@ import { Trans } from "react-i18next";
 import i18n from "../../../i18n";
 import packageInfo from "../../../../package.json";
 import { changeLibrary, changePath } from "../../../utils/file/common";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { dropdownList } from "../../../constants/dropdownList";
 import _ from "underscore";
 import {

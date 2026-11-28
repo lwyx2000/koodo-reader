@@ -6,6 +6,10 @@ import Parser from "html-react-parser";
 import DOMPurify from "dompurify";
 import EmptyCover from "../../emptyCover";
 import CoverUtil from "../../../utils/file/coverUtil";
+import DatabaseService from "../../../utils/storage/databaseService";
+import toast from "react-hot-toast";
+import { saveAs } from "file-saver";
+import i18n from "../../../i18n";
 class DetailDialog extends React.Component<
   DetailDialogProps,
   DetailDialogState
@@ -15,10 +19,49 @@ class DetailDialog extends React.Component<
     this.state = {
       backgroundColor: "#333",
       textColor: "#333",
+      rating: props.currentBook.rating || null,
+      isRatingLoading: false
     };
+  }
+  componentDidUpdate(prevProps: DetailDialogProps) {
+    if (prevProps.currentBook.key !== this.props.currentBook.key) {
+      this.setState({ rating: this.props.currentBook.rating || null });
+    }
   }
   handleClose = () => {
     this.props.handleDetailDialog(false);
+  };
+  handleRefreshRating = async () => {
+    this.setState({ isRatingLoading: true });
+    const result = await DatabaseService.fetchBookRating(
+      this.props.currentBook.key
+    );
+    if (result?.rating) {
+      this.setState({ rating: result.rating, isRatingLoading: false });
+      toast.success(i18n.t("Update complete"));
+    } else {
+      this.setState({ isRatingLoading: false });
+      toast.error(i18n.t("Fetch failed, error code") + ": 500");
+    }
+  };
+  handleDownload = async () => {
+    const response = await DatabaseService.downloadBookById(
+      this.props.currentBook.key
+    );
+    if (!response) {
+      toast.error(i18n.t("Download failed, network problem or no backup"));
+      return;
+    }
+    const contentType = response.headers?.["content-type"] || "";
+    if (contentType.includes("application/json")) {
+      toast.error(i18n.t("Download failed, network problem or no backup"));
+      return;
+    }
+    const filename =
+      response.headers?.["content-disposition"]?.split("filename=")[1]?.replace(/"/g, "") ||
+      `${this.props.currentBook.name}.${this.props.currentBook.format.toLocaleLowerCase()}`;
+    saveAs(new Blob([response.data]), filename);
+    toast.success(i18n.t("Download successful"));
   };
   render() {
     return (
@@ -141,8 +184,43 @@ class DetailDialog extends React.Component<
               )}
             </div>
           </div>
+          <div className="detail-dialog-rating">
+            <p className="detail-dialog-book-desc">
+              <Trans>Rating</Trans>:
+            </p>
+            <div className="detail-dialog-book-detail">
+              {this.state.rating ? (
+                <>
+                  {this.state.rating.douban_rating || this.state.rating.rating}
+                  {this.state.rating.average_rating
+                    ? ` (${this.state.rating.average_rating})`
+                    : ""}
+                </>
+              ) : (
+                <Trans>Empty</Trans>
+              )}
+            </div>
+          </div>
         </div>
-        <div style={{ display: "flex", justifyContent: "center" }}>
+        <div style={{ display: "flex", justifyContent: "center", gap: "10px" }}>
+          <div
+            className="new-version-open"
+            onClick={() => {
+              this.handleRefreshRating();
+            }}
+            style={{ marginTop: "10px", position: "absolute", bottom: "45px" }}
+          >
+            {this.state.isRatingLoading ? "..." : i18n.t("Refresh rating")}
+          </div>
+          <div
+            className="new-version-open"
+            onClick={() => {
+              this.handleDownload();
+            }}
+            style={{ marginTop: "10px", position: "absolute", bottom: "45px", left: "60px" }}
+          >
+            <Trans>Download</Trans>
+          </div>
           <div
             className="new-version-open"
             onClick={() => {

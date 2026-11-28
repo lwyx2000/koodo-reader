@@ -5,7 +5,7 @@ import {
 } from "../../assets/lib/kookit-extra-browser.min";
 import DatabaseService from "../storage/databaseService";
 import SqlUtil from "./sqlUtil";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { getStorageLocation } from "../common";
 import { getCloudConfig } from "./common";
 

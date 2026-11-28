@@ -44,7 +44,7 @@ class Header extends React.Component<HeaderProps, HeaderState> {
       width: document.body.clientWidth,
       isDataChange: false,
       isDeveloperVer: false,
-      isHidePro: false,
+      isSync: false,
     };
   }
   async componentDidMount() {
@@ -75,9 +75,7 @@ class Header extends React.Component<HeaderProps, HeaderState> {
       if (ConfigService.getReaderConfig("appInfo") === "dev") {
         this.setState({ isDeveloperVer: true });
       }
-      if (ConfigService.getReaderConfig("isHidePro") === "yes") {
-        this.setState({ isHidePro: true });
-      }
+
 
       //Check for data update
       //upgrade data from old version
@@ -93,7 +91,6 @@ class Header extends React.Component<HeaderProps, HeaderState> {
       this.setState({ width: document.body.clientWidth });
     });
     window.addEventListener("focus", () => {
-      this.props.handleFetchBooks();
       this.props.handleFetchNotes();
       this.props.handleFetchBookmarks();
     });
@@ -128,6 +125,34 @@ class Header extends React.Component<HeaderProps, HeaderState> {
     setTimeout(() => {
       this.props.history.push("/manager/home");
     }, 1000);
+  };
+  handleCloudSync = async () => {
+    try {
+      await ConfigUtil.uploadDatabase("books");
+      await ConfigUtil.uploadDatabase("notes");
+      await ConfigUtil.uploadDatabase("bookmarks");
+      await ConfigUtil.uploadDatabase("words");
+      await ConfigUtil.uploadDatabase("plugins");
+      await ConfigUtil.uploadConfig("config");
+      await ConfigUtil.uploadConfig("sync");
+      toast.success(this.props.t("Synchronisation successful"));
+    } catch (error) {
+      console.error("Cloud sync failed:", error);
+      toast.error(this.props.t("Sync failed"));
+    } finally {
+      this.setState({ isSync: false });
+    }
+  };
+  handleLocalSync = async () => {
+    try {
+      await backupToConfigJson();
+      toast.success(this.props.t("Synchronisation successful"));
+    } catch (error) {
+      console.error("Local sync failed:", error);
+      toast.error(this.props.t("Sync failed"));
+    } finally {
+      this.setState({ isSync: false });
+    }
   };
 
 
@@ -216,23 +241,54 @@ class Header extends React.Component<HeaderProps, HeaderState> {
             </span>
           </div>
 
-
+          <div
+            className="setting-icon-container"
+            onClick={async () => {
+              this.setState({ isSync: true });
+              if (!isElectron && !this.props.isAuthed) {
+                toast(
+                  this.props.t(
+                    "This feature is not available in the free version"
+                  )
+                );
+              }
+              if (this.props.isAuthed) {
+                this.handleCloudSync();
+              } else {
+                this.handleLocalSync();
+              }
+            }}
+            style={{ marginTop: "2px" }}
+          >
+            <span
+              data-tooltip-id="my-tooltip"
+              data-tooltip-content={this.props.t("Sync")}
+              data-tooltip-place="left"
+            >
+              <span
+                className={
+                  "icon-sync setting-icon" +
+                  (this.state.isSync ? " icon-rotate" : "")
+                }
+                style={
+                  this.state.isDataChange ? { color: "rgb(35, 170, 242)" } : {}
+                }
+              ></span>
+            </span>
+          </div>
         </div>
 
-
-        {this.state.isDeveloperVer &&
-          this.state.isHidePro &&
-          !this.props.isAuthed && (
-            <div
-              className="header-report-container"
-              style={{ textDecoration: "underline" }}
-              onClick={() => {
-                this.props.handleFeedbackDialog(true);
-              }}
-            >
-              <Trans>Report</Trans>
-            </div>
-          )}
+        {!this.props.isAuthed && this.state.isDeveloperVer ? (
+          <div
+            className="header-report-container"
+            style={{ textDecoration: "underline" }}
+            onClick={() => {
+              this.props.handleFeedbackDialog(true);
+            }}
+          >
+            <Trans>Report</Trans>
+          </div>
+        ) : null}
 
         <ImportLocal
           {...{
@@ -240,7 +296,6 @@ class Header extends React.Component<HeaderProps, HeaderState> {
           }}
         />
         <UpdateInfo />
-
       </div>
     );
   }

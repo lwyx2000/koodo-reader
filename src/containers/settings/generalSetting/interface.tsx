@@ -59,4 +59,12 @@ export interface SettingInfoState {
   driveConfig: any;
   loginConfig: any;
   settingLogin: string;
+  serverHealth: any;
+  serverStats: any;
+  isServerLoading: boolean;
+  tags: any[];
+  editingTagId: number | null;
+  editingTagName: string;
+  editingTagColor: string;
+  settingKeyToDelete: string;
 }

@@ -11,6 +11,7 @@ class Book {
   page: number;
   path: string;
   charset: string;
+  rating: any;
   constructor(
     key: string,
     name: string,
@@ -23,7 +24,8 @@ class Book {
     size: number,
     page: number,
     path: string,
-    charset: string
+    charset: string,
+    rating?: any
   ) {
     this.key = key;
     this.name = name;
@@ -37,6 +39,7 @@ class Book {
     this.page = page;
     this.path = path;
     this.charset = charset;
+    this.rating = rating || null;
   }
 }
 

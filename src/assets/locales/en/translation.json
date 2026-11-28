@@ -526,5 +526,19 @@
   "Restore failed": "Restore failed",
   "Backup failed": "Backup failed",
   "This feature is only available in the developer version": "This feature is only available in the developer version",
-  "Subject can't be empty": "Subject can't be empty"
+  "Subject can't be empty": "Subject can't be empty",
+  "Refresh rating": "Refresh rating",
+  "Rating": "Rating",
+  "Download successful": "Download successful",
+  "Server status": "Server status",
+  "Refresh": "Refresh",
+  "Book tags": "Book tags",
+  "Delete setting": "Delete setting",
+  "Setting key": "Setting key",
+  "Label": "Label",
+  "Percentage": "Percentage",
+  "Tag": "Tag",
+  "All": "All",
+  "Server": "Server",
+  "Limit": "Limit"
 }

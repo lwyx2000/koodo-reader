@@ -1,4 +1,4 @@
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import {
   ConfigService,
   KookitConfig,

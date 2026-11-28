@@ -3,7 +3,7 @@ import { SettingInfoProps, SettingInfoState } from "./interface";
 import { Trans } from "react-i18next";
 import i18n from "../../../i18n";
 import { changeLibrary, changePath } from "../../../utils/file/common";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import _ from "underscore";
 import {
   generalSettingList,
@@ -15,6 +15,7 @@ import toast from "react-hot-toast";
 import { openExternalUrl } from "../../../utils/common";
 import { getStorageLocation } from "../../../utils/common";
 import { ConfigService } from "../../../assets/lib/kookit-extra-browser.min";
+import DatabaseService from "../../../utils/storage/databaseService";
 
 declare var window: any;
 class GeneralSetting extends React.Component<
@@ -62,7 +63,19 @@ class GeneralSetting extends React.Component<
       settingLogin: "",
       driveConfig: {},
       loginConfig: {},
+      serverHealth: null,
+      serverStats: null,
+      isServerLoading: false,
+      tags: [],
+      editingTagId: null,
+      editingTagName: "",
+      editingTagColor: "#3498db",
+      settingKeyToDelete: ""
     };
+  }
+  componentDidMount() {
+    this.loadServerInfo();
+    this.loadTags();
   }
   handleRest = (_bool: boolean) => {
     toast.success(this.props.t("Change successful"));
@@ -137,6 +150,65 @@ class GeneralSetting extends React.Component<
       return;
     }
     this.handleSetting("isOpenInMain");
+  };
+  loadServerInfo = async () => {
+    this.setState({ isServerLoading: true });
+    const [health, stats] = await Promise.all([
+      DatabaseService.getHealth(),
+      DatabaseService.getStats()
+    ]);
+    this.setState({
+      serverHealth: health,
+      serverStats: stats,
+      isServerLoading: false
+    });
+  };
+  loadTags = async () => {
+    const tags = await DatabaseService.getTags();
+    this.setState({ tags });
+  };
+  handleEditTag = (tag: any) => {
+    this.setState({
+      editingTagId: tag.id,
+      editingTagName: tag.name,
+      editingTagColor: tag.color || "#3498db"
+    });
+  };
+  handleCancelEditTag = () => {
+    this.setState({
+      editingTagId: null,
+      editingTagName: "",
+      editingTagColor: "#3498db"
+    });
+  };
+  handleSaveTag = async () => {
+    if (!this.state.editingTagId) {
+      return;
+    }
+    const result = await DatabaseService.updateTag(this.state.editingTagId, {
+      name: this.state.editingTagName,
+      color: this.state.editingTagColor
+    });
+    if (result) {
+      toast.success(this.props.t("Edition successful"));
+      this.handleCancelEditTag();
+      this.loadTags();
+    } else {
+      toast.error(this.props.t("Change failed"));
+    }
+  };
+  handleDeleteSetting = async () => {
+    const key = this.state.settingKeyToDelete.trim();
+    if (!key) {
+      return;
+    }
+    const success = await DatabaseService.deleteSetting(key);
+    if (success) {
+      toast.success(this.props.t("Deletion successful"));
+      this.setState({ settingKeyToDelete: "" });
+    } else {
+      toast.error(this.props.t("Delete failed"));
+    }
   };
   renderSwitchOption = (optionList: any[]) => {
     return optionList.map((item) => {
@@ -263,7 +335,7 @@ class GeneralSetting extends React.Component<
                 key={item.value}
                 className="lang-setting-option"
                 selected={
-                  item.value === (ConfigService.getReaderConfig("lang") || "en")
+                  item.value === (ConfigService.getReaderConfig("lang") || "zhCN")
                     ? true
                     : false
                 }
@@ -299,6 +371,120 @@ class GeneralSetting extends React.Component<
               </option>
             ))}
           </select>
+        </div>
+        <div className="setting-dialog-new-title">
+          <Trans>Server status</Trans>
+          <span
+            className="change-location-button"
+            onClick={() => {
+              this.loadServerInfo();
+            }}
+          >
+            <Trans>Refresh</Trans>
+          </span>
+        </div>
+        <div className="setting-option-subtitle">
+          {this.state.isServerLoading
+            ? "..."
+            : this.state.serverHealth
+            ? `${this.state.serverHealth.status || "OK"}`
+            : this.props.t("Empty")}
+        </div>
+        {this.state.serverStats ? (
+          <div className="server-stats-grid">
+            <div className="server-stats-item">
+              <Trans>Books</Trans>: {this.state.serverStats.total_books}
+            </div>
+            <div className="server-stats-item">
+              <Trans>Notes</Trans>: {this.state.serverStats.total_notes}
+            </div>
+            <div className="server-stats-item">
+              <Trans>Bookmarks</Trans>: {this.state.serverStats.total_bookmarks}
+            </div>
+          </div>
+        ) : null}
+        <div className="setting-dialog-new-title">
+          <Trans>Book tags</Trans>
+          <span
+            className="change-location-button"
+            onClick={() => {
+              this.loadTags();
+            }}
+          >
+            <Trans>Refresh</Trans>
+          </span>
+        </div>
+        <div className="server-tags-list">
+          {this.state.tags.map((tag: any) => (
+            <div className="server-tag-row" key={tag.id}>
+              {this.state.editingTagId === tag.id ? (
+                <>
+                  <input
+                    className="server-tag-input"
+                    value={this.state.editingTagName}
+                    onChange={(event) => {
+                      this.setState({ editingTagName: event.target.value });
+                    }}
+                  />
+                  <input
+                    className="server-tag-color"
+                    type="color"
+                    value={this.state.editingTagColor}
+                    onChange={(event) => {
+                      this.setState({ editingTagColor: event.target.value });
+                    }}
+                  />
+                  <div
+                    className="note-filter-button"
+                    onClick={this.handleSaveTag}
+                  >
+                    <Trans>Confirm</Trans>
+                  </div>
+                  <div
+                    className="note-filter-button secondary"
+                    onClick={this.handleCancelEditTag}
+                  >
+                    <Trans>Cancel</Trans>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="server-tag-name">{tag.name}</div>
+                  <div
+                    className="server-tag-color-preview"
+                    style={{ backgroundColor: tag.color || "#3498db" }}
+                  ></div>
+                  <div
+                    className="note-filter-button"
+                    onClick={() => {
+                      this.handleEditTag(tag);
+                    }}
+                  >
+                    <Trans>Edit</Trans>
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+        <div className="setting-dialog-new-title">
+          <Trans>Delete setting</Trans>
+        </div>
+        <div className="setting-delete-row">
+          <input
+            className="setting-delete-input"
+            value={this.state.settingKeyToDelete}
+            onChange={(event) => {
+              this.setState({ settingKeyToDelete: event.target.value });
+            }}
+            placeholder={this.props.t("Setting key")}
+          />
+          <div
+            className="note-filter-button"
+            onClick={this.handleDeleteSetting}
+          >
+            <Trans>Delete</Trans>
+          </div>
         </div>
       </>
     );

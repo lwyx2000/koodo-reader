@@ -48,6 +48,62 @@ class ActionDialog extends React.Component<MoreActionProps, MoreActionState> {
           <div
             className="action-dialog-edit"
             style={{ paddingLeft: "0px" }}
+            onClick={async () => {
+              const response = await DatabaseService.downloadBookById(
+                this.props.currentBook.key
+              );
+              if (!response) {
+                toast.error(this.props.t("Download failed, network problem or no backup"));
+                return;
+              }
+              const contentType = response.headers?.["content-type"] || "";
+              if (contentType.includes("application/json")) {
+                try {
+                  const text = await response.data.text();
+                  const data = JSON.parse(text);
+                  if (data?.path) {
+                    toast.success(this.props.t("Download successful"));
+                  } else {
+                    toast.error(this.props.t("Download failed, network problem or no backup"));
+                  }
+                } catch (error) {
+                  toast.error(this.props.t("Download failed, network problem or no backup"));
+                }
+                return;
+              }
+              const filename =
+                response.headers?.["content-disposition"]?.split("filename=")[1]?.replace(/"/g, "") ||
+                `${this.props.currentBook.name}.${this.props.currentBook.format.toLocaleLowerCase()}`;
+              saveAs(new Blob([response.data]), filename);
+              toast.success(this.props.t("Download successful"));
+            }}
+          >
+            <p className="action-name">
+              <Trans>Download</Trans>
+            </p>
+          </div>
+          <div
+            className="action-dialog-edit"
+            style={{ paddingLeft: "0px" }}
+            onClick={async () => {
+              const result = await DatabaseService.fetchBookRating(
+                this.props.currentBook.key
+              );
+              if (result) {
+                toast.success(this.props.t("Update complete"));
+                this.props.handleFetchBooks();
+              } else {
+                toast.error(this.props.t("Fetch failed, error code") + ": 500");
+              }
+            }}
+          >
+            <p className="action-name">
+              <Trans>Refresh rating</Trans>
+            </p>
+          </div>
+          <div
+            className="action-dialog-edit"
+            style={{ paddingLeft: "0px" }}
             onClick={() => {
               BookUtil.fetchBook(
                 this.props.currentBook.key,

@@ -1,4 +1,4 @@
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
 
 export const initTheme = () => {

@@ -9,7 +9,7 @@ import { withRouter } from "react-router-dom";
 import toast from "react-hot-toast";
 import { HtmlMouseEvent } from "../../../utils/reader/mouseEvent";
 import TTSUtil from "../../../utils/reader/ttsUtil";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { handleExitFullScreen, handleFullScreen } from "../../../utils/common";
 import DatabaseService from "../../../utils/storage/databaseService";
 import BookLocation from "../../../models/BookLocation";

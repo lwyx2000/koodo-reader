@@ -1,7 +1,7 @@
 import React from "react";
 import { Trans } from "react-i18next";
 import { AboutDialogProps, AboutDialogState } from "./interface";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { openExternalUrl, WEBSITE_URL } from "../../../utils/common";
 import toast from "react-hot-toast";
 import {
@@ -81,16 +81,7 @@ class AboutDialog extends React.Component<AboutDialogProps, AboutDialogState> {
             >
               <Trans>Feedback</Trans>
             </li>
-            {ConfigService.getReaderConfig("isHidePro") !== "yes" && (
-              <li
-                className="sort-by-category-list"
-                onClick={() => {
-                  this.props.handleFeedbackDialog(true);
-                }}
-              >
-                <Trans>Report</Trans>
-              </li>
-            )}
+
             <li
               className="sort-by-category-list"
               onClick={() => {

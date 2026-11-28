@@ -73,7 +73,7 @@ class DeleteDialog extends React.Component<
       let format = this.props.deletedBooks
         .find((item) => item.key === keyArr[i])
         ?.format.toLowerCase();
-      await this.deleteBook(keyArr[i], format || "epub");
+      await this.deleteBook(keyArr[i], format || "epub", true);
     }
 
     if (this.props.books.length === 0) {
@@ -104,27 +104,27 @@ class DeleteDialog extends React.Component<
     ConfigService.deleteListConfig(this.props.currentBook.key, "favoriteBooks");
     this.props.handleFetchBooks();
   };
-  deleteBook = (key: string, format: string) => {
-    return new Promise<void>((resolve, reject) => {
-      DatabaseService.deleteRecord(key, "books")
-        .then(async () => {
-          await BookUtil.deleteBook(key, format);
-          CoverUtil.deleteCover(key);
-          await BookUtil.deleteBook("cache-" + key, "zip");
-          ConfigService.deleteListConfig(key, "favoriteBooks");
-          ConfigService.deleteListConfig(key, "deletedBooks");
-          ConfigService.deleteFromAllMapConfig(key, "shelfList");
-          ConfigService.deleteListConfig(key, "recentBooks");
-          ConfigService.deleteObjectConfig(key, "recordLocation");
-          ConfigService.deleteObjectConfig(key, "readingTime");
-          await this.handleDeleteOther(key);
-          resolve();
-        })
-        .catch((err) => {
-          console.error(err);
-          reject(err);
-        });
-    });
+  deleteBook = async (key: string, format: string, hardDelete: boolean = false) => {
+    try {
+      if (hardDelete) {
+        await DatabaseService.deleteBookHard(key);
+      } else {
+        await DatabaseService.deleteRecord(key, "books");
+      }
+      await BookUtil.deleteBook(key, format);
+      CoverUtil.deleteCover(key);
+      await BookUtil.deleteBook("cache-" + key, "zip");
+      ConfigService.deleteListConfig(key, "favoriteBooks");
+      ConfigService.deleteListConfig(key, "deletedBooks");
+      ConfigService.deleteFromAllMapConfig(key, "shelfList");
+      ConfigService.deleteListConfig(key, "recentBooks");
+      ConfigService.deleteObjectConfig(key, "recordLocation");
+      ConfigService.deleteObjectConfig(key, "readingTime");
+      await this.handleDeleteOther(key);
+    } catch (err) {
+      console.error(err);
+      throw err;
+    }
   };
   render() {
     return (

@@ -6,7 +6,7 @@ import { Trans } from "react-i18next";
 import Dropzone from "react-dropzone";
 import * as Kookit from "../../assets/lib/kookit.min";
 import { ImportLocalProps, ImportLocalState } from "./interface";
-import { isElectron } from "react-device-detect";
+const isElectron = false;
 import { withRouter } from "react-router-dom";
 import BookUtil from "../../utils/file/bookUtil";
 import toast from "react-hot-toast";
@@ -96,7 +96,7 @@ class ImportLocal extends React.Component<ImportLocalProps, ImportLocalState> {
           ConfigService.getReaderConfig("isImportPath") !== "yes" &&
           ConfigService.getReaderConfig("isPreventAdd") !== "yes"
         ) {
-          BookUtil.addBook(book.key, book.format.toLowerCase(), buffer);
+          BookUtil.addBook(book.key, book.format.toLowerCase(), buffer, book.name, book.author);
           CoverUtil.addCover(book);
         }
         if (ConfigService.getReaderConfig("isPreventAdd") === "yes") {
@@ -106,7 +106,7 @@ class ImportLocal extends React.Component<ImportLocalProps, ImportLocalState> {
         }
       } else {
         ConfigService.getReaderConfig("isImportPath") !== "yes" &&
-          BookUtil.addBook(book.key, book.format.toLowerCase(), buffer);
+          BookUtil.addBook(book.key, book.format.toLowerCase(), buffer, book.name, book.author);
 
         CoverUtil.addCover(book);
       }
