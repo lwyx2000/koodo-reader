@@ -3,6 +3,8 @@
 
 Standard library only. Data and ebook files live in DATA_DIR (host bind mount).
 """
+import hashlib
+import html
 import json
 import mimetypes
 import os
@@ -13,7 +15,9 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from string import Template
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -26,6 +30,10 @@ os.makedirs(META_DIR, exist_ok=True)
 os.makedirs(COVER_DIR, exist_ok=True)
 
 DB_PATH = os.path.join(META_DIR, "library.db")
+APK_DIR = os.environ.get("APK_DIR", os.path.join(META_DIR, "apk"))
+APK_FILENAME = "book-library-debug.apk"
+APP_VERSION_FILE = os.path.join(APK_DIR, "version.json")
+os.makedirs(APK_DIR, exist_ok=True)
 DB_LOCK = threading.Lock()
 db = sqlite3.connect(DB_PATH, check_same_thread=False)
 db.row_factory = sqlite3.Row
@@ -95,6 +103,225 @@ def fetch_text(url, timeout=12, referer=None):
 def clean_isbn(value):
     v = re.sub(r"[^0-9Xx]", "", str(value or ""))
     return v.upper()
+
+
+def active_books():
+    with DB_LOCK:
+        rows = db.execute("SELECT * FROM books WHERE deleted=0").fetchall()
+    return [row_to_book(r) for r in rows]
+
+
+def compute_stats(books):
+    now = datetime.now(timezone.utc)
+    cutoff30 = (now - timedelta(days=30)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    cutoff7 = (now - timedelta(days=7)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    by_type = Counter()
+    by_status = Counter()
+    by_tag = Counter()
+    by_month = Counter()
+    total_size = 0
+    ebook_size = 0
+    ebook_with_file = 0
+    with_isbn = 0
+    with_cover = 0
+    recent7 = 0
+    recent30 = 0
+
+    for book in books:
+        by_type[book.get("type") or "unknown"] += 1
+        by_status[book.get("status") or "未标记"] += 1
+        for tag in book.get("tags") or []:
+            tag = str(tag).strip()
+            if tag:
+                by_tag[tag] += 1
+        created = book.get("created_at") or ""
+        if created >= cutoff30:
+            recent30 += 1
+        if created >= cutoff7:
+            recent7 += 1
+        if len(created) >= 7:
+            by_month[created[:7]] += 1
+        size = int(book.get("filesize") or 0)
+        total_size += size
+        if book.get("type") == "ebook":
+            ebook_size += size
+            if book.get("filename"):
+                ebook_with_file += 1
+        if book.get("isbn"):
+            with_isbn += 1
+        if book.get("cover_url"):
+            with_cover += 1
+
+    monthly = []
+    for offset in range(5, -1, -1):
+        year = now.year
+        month = now.month - offset
+        while month <= 0:
+            month += 12
+            year -= 1
+        key = "%04d-%02d" % (year, month)
+        monthly.append({"month": key, "count": by_month.get(key, 0)})
+
+    return {
+        "total": len(books),
+        "ebook": by_type.get("ebook", 0),
+        "physical": by_type.get("physical", 0),
+        "reading": by_status.get("在读", 0),
+        "byType": {"ebook": by_type.get("ebook", 0), "physical": by_type.get("physical", 0)},
+        "byStatus": dict(by_status.most_common()),
+        "byTag": dict(by_tag.most_common(20)),
+        "monthly": monthly,
+        "recent7": recent7,
+        "recent30": recent30,
+        "totalBytes": total_size,
+        "ebookBytes": ebook_size,
+        "ebookWithFile": ebook_with_file,
+        "withIsbn": with_isbn,
+        "withCover": with_cover,
+        "generatedAt": now_iso(),
+    }
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_app_version():
+    info = {"version": "1.0.0", "versionCode": 1, "filename": APK_FILENAME, "notes": []}
+    try:
+        with open(APP_VERSION_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            info.update(data)
+    except Exception:
+        pass
+    filename = os.path.basename(str(info.get("filename") or APK_FILENAME))
+    fp = os.path.join(APK_DIR, filename)
+    if os.path.isfile(fp):
+        st = os.stat(fp)
+        info.update({
+            "filename": filename,
+            "available": True,
+            "downloadUrl": "/download/" + urllib.parse.quote(filename),
+            "size": st.st_size,
+            "sha256": sha256_file(fp),
+            "updatedAt": datetime.fromtimestamp(st.st_mtime, timezone.utc)
+                .isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        })
+    else:
+        info.update({
+            "filename": filename,
+            "available": False,
+            "downloadUrl": None,
+            "size": 0,
+            "sha256": None,
+        })
+    return info
+
+
+def render_download_page(stats, info):
+    e = html.escape
+    notes = info.get("notes") or []
+    if isinstance(notes, str):
+        notes = [notes]
+    notes_html = "".join("<li>%s</li>" % e(str(n)) for n in notes) or "<li>暂无更新说明</li>"
+    if info.get("available"):
+        link_html = '<a class="btn primary" href="%s" download>下载 APK · %s</a>' % (
+            e(str(info.get("downloadUrl") or "")),
+            e(str(info.get("version") or "")),
+        )
+        size_text = "%.1f MB" % ((int(info.get("size") or 0)) / 1024 / 1024)
+    else:
+        link_html = '<span class="btn disabled">APK 尚未上传</span>'
+        size_text = "—"
+
+    def stat_card(label, value):
+        return '<div class="stat"><span>%s</span><b>%s</b></div>' % (e(label), e(str(value)))
+
+    stats_html = "".join([
+        stat_card("全部藏书", stats["total"]),
+        stat_card("电子书", stats["ebook"]),
+        stat_card("实体书", stats["physical"]),
+        stat_card("在读", stats["reading"]),
+        stat_card("近 30 天新增", stats["recent30"]),
+        stat_card("电子书总容量", "%.1f MB" % (stats["ebookBytes"] / 1024 / 1024)),
+    ])
+
+    status_html = "".join(
+        '<div class="line"><span>%s</span><b>%d</b></div>' % (e(str(name)), int(count))
+        for name, count in list(stats["byStatus"].items())[:10]
+    ) or '<div class="muted">暂无数据</div>'
+
+    tag_html = "".join(
+        '<span class="tag">%s · %d</span>' % (e(str(name)), int(count))
+        for name, count in list(stats["byTag"].items())[:12]
+    ) or '<span class="muted">暂无标签</span>'
+
+    max_count = max([m["count"] for m in stats["monthly"]] or [0]) or 1
+    month_html = "".join(
+        '<div class="bar-row"><span>%s</span><div class="bar"><i style="width:%d%%"></i></div><b>%d</b></div>' % (
+            e(m["month"]), int(m["count"] * 100 / max_count), m["count"]
+        )
+        for m in stats["monthly"]
+    )
+
+    return Template('''<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>书籍管理库 · APK 下载</title>
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2329;background:#f5f6f8}
+*{box-sizing:border-box}body{margin:0;padding:24px 16px}.wrap{max-width:860px;margin:0 auto}
+h1{font-size:24px;margin:0 0 6px}.sub{color:#667085;margin-bottom:20px}
+.card{background:#fff;border:1px solid #e4e7ec;border-radius:14px;padding:18px;margin-bottom:16px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.btn{display:inline-block;border:1px solid #d0d5dd;border-radius:10px;padding:10px 16px;background:#fff;color:#344054;text-decoration:none;font-weight:600}.btn.primary{background:#2563eb;border-color:#2563eb;color:#fff}.btn.disabled{color:#98a2b3;background:#f2f4f7}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.stat{border:1px solid #e4e7ec;border-radius:12px;padding:14px}.stat span{display:block;color:#667085;font-size:12px}.stat b{display:block;font-size:24px;margin-top:6px}
+.line{display:flex;justify-content:space-between;border-bottom:1px dashed #e4e7ec;padding:6px 0}.muted{color:#98a2b3;font-size:13px}.tag{display:inline-block;background:#eff6ff;color:#2563eb;border-radius:12px;padding:3px 9px;font-size:12px;margin:3px 5px 0 0}
+.bar-row{display:grid;grid-template-columns:72px 1fr 34px;gap:8px;align-items:center;margin:6px 0;font-size:12px}.bar{height:9px;background:#eef1f5;border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:#2563eb}ul{margin:8px 0 0;padding-left:20px;color:#475467}
+@media(max-width:640px){.grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body><div class="wrap">
+<h1>书籍管理库</h1>
+<div class="sub">局域网 APK 下载 · 藏书统计 · 更新时间 ${updated_at}</div>
+<div class="card">
+  <h2 style="margin:0 0 10px">Android 安装包</h2>
+  <div class="sub">版本 ${version}（versionCode ${code}） · 大小 ${size}</div>
+  <p>${link_html}</p>
+  <ul>${notes_html}</ul>
+  <p class="muted">安装时如系统提示，请允许「安装未知应用」权限。APK 内可在「设置」中检查更新。</p>
+</div>
+<div class="card">
+  <h2 style="margin:0 0 12px">藏书概览</h2>
+  <div class="grid">${stats_html}</div>
+</div>
+<div class="card">
+  <h2 style="margin:0 0 10px">阅读状态</h2>${status_html}
+</div>
+<div class="card">
+  <h2 style="margin:0 0 10px">标签分布</h2>${tag_html}
+</div>
+<div class="card">
+  <h2 style="margin:0 0 10px">近 6 个月新增</h2>${month_html}
+</div>
+</div></body></html>''').substitute(
+        updated_at=e(str(info.get("updatedAt") or stats["generatedAt"])),
+        version=e(str(info.get("version") or "")),
+        code=e(str(info.get("versionCode") or "")),
+        size=e(size_text),
+        link_html=link_html,
+        notes_html=notes_html,
+        stats_html=stats_html,
+        status_html=status_html,
+        tag_html=tag_html,
+        month_html=month_html,
+    )
 
 
 def lookup_public_isbn(isbn):
@@ -254,6 +481,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return send_json(self, 200, {"ok": True, "time": now_iso()})
 
+        if path == "/api/stats":
+            return send_json(self, 200, compute_stats(active_books()))
+
+        if path == "/api/app/version":
+            return send_json(self, 200, read_app_version())
+
+        if path == "/api":
+            return send_json(self, 200, {
+                "name": "book-library-api",
+                "docs": [
+                    "/api/health", "/api/stats", "/api/app/version",
+                    "/api/books", "/api/isbn/{isbn}", "/api/files/{filename}",
+                    "/download"
+                ],
+            })
+
         if path == "/api/books":
             book_type = (query.get("type") or ["all"])[0]
             since = (query.get("since") or [""])[0]
@@ -283,16 +526,39 @@ class Handler(BaseHTTPRequestHandler):
                 return send_json(self, 400, {"error": "bad filename"})
             return self.send_file(fp, download="download" in query)
 
-        if path == "/":
-            return send_json(self, 200, {"name": "book-library-api", "docs": ["/api/health", "/api/books", "/api/isbn/{isbn}", "/api/files/{filename}"]})
+        if path == "/download" or path == "/":
+            return self.send_html(render_download_page(compute_stats(active_books()), read_app_version()))
+
+        if path.startswith("/download/"):
+            filename = os.path.basename(urllib.parse.unquote(path[len("/download/"):]))
+            info = read_app_version()
+            if not filename or filename != info.get("filename"):
+                return send_json(self, 404, {"error": "apk not found"})
+            fp = os.path.join(APK_DIR, filename)
+            return self.send_file(
+                fp,
+                download=True,
+                ctype="application/vnd.android.package-archive",
+                download_name=filename,
+            )
 
         return send_json(self, 404, {"error": "not found"})
 
-    def send_file(self, fp, download=False):
+    def send_html(self, content):
+        body = content.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file(self, fp, download=False, ctype=None, download_name=None):
         if not os.path.isfile(fp):
             return send_json(self, 404, {"error": "file not found"})
         size = os.path.getsize(fp)
-        ctype = mimetypes.guess_type(fp)[0] or "application/octet-stream"
+        ctype = ctype or (mimetypes.guess_type(fp)[0] or "application/octet-stream")
         if fp.endswith(".mjs"):
             ctype = "application/javascript"
         start, end = 0, size - 1
@@ -319,7 +585,7 @@ class Handler(BaseHTTPRequestHandler):
         if status == 206:
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         if download:
-            name = urllib.parse.quote(os.path.basename(fp))
+            name = urllib.parse.quote(download_name or os.path.basename(fp))
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + name)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()

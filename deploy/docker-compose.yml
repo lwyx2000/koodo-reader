@@ -10,9 +10,11 @@ services:
     volumes:
       - /mnt/mydatac/ebook:/data
       - /mnt/mydatac/book-library-meta:/meta
+      - /mnt/mydatac/book-library-apk:/apk
     environment:
       DATA_DIR: /data
       META_DIR: /meta
+      APK_DIR: /apk
       PORT: "8102"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8102/api/health',timeout=3)"]

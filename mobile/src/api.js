@@ -22,6 +22,8 @@ async function request(path, options = {}, timeoutMs = 15000) {
 
 export const api = {
   health: () => request('/api/health', {}, 5000),
+  stats: () => request('/api/stats', {}, 10000),
+  appVersion: () => request('/api/app/version', {}, 5000),
   listBooks: () => request('/api/books?type=all'),
   sync: (changes, since) =>
     request('/api/sync', {
@@ -39,5 +41,6 @@ export const api = {
     return res.json()
   },
   downloadUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename) + '?download=1',
+  apkUrl: (filename) => getBase() + '/download/' + encodeURIComponent(filename || 'book-library-debug.apk'),
   coverUrl: (path) => (path && path.startsWith('/api/') ? getBase() + path : path || '')
 }

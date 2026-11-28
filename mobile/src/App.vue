@@ -8,6 +8,7 @@ import BookDetail from './views/BookDetail.vue'
 import Settings from './views/Settings.vue'
 import { allBooks } from './db'
 import { bootstrap, syncNow } from './sync'
+import { checkUpdate, downloadAndInstall } from './updater'
 
 const active = ref('ebook')
 const books = ref([])
@@ -15,6 +16,9 @@ const showImport = ref(false)
 const selected = ref(null)
 const showSettings = ref(false)
 const status = ref('')
+const updateInfo = ref(null)
+const updating = ref(false)
+const updateMsg = ref('')
 
 const tabs = [
   { key: 'ebook', label: '电子书', icon: '📚', comp: Ebooks },
@@ -23,6 +27,10 @@ const tabs = [
 ]
 
 const activeBooks = computed(() => books.value.filter((b) => !b.deleted))
+const updateNotes = computed(() => {
+  const notes = updateInfo.value && updateInfo.value.notes
+  return Array.isArray(notes) ? notes.join('，') : notes || '点击更新'
+})
 
 async function reload() {
   books.value = await allBooks()
@@ -40,10 +48,27 @@ async function doSync() {
   setTimeout(() => (status.value = ''), 2500)
 }
 
+async function installUpdate() {
+  if (!updateInfo.value || updating.value) return
+  updating.value = true
+  updateMsg.value = '正在下载安装包…'
+  try {
+    await downloadAndInstall(updateInfo.value)
+    updateMsg.value = '安装包已准备好，请按系统提示完成安装'
+    setTimeout(() => (updateMsg.value = ''), 5000)
+  } catch (e) {
+    updateMsg.value = '更新失败：' + e.message
+  } finally {
+    updating.value = false
+  }
+}
+
 onMounted(async () => {
   await bootstrap()
   await reload()
   doSync()
+  const info = await checkUpdate()
+  if (info) updateInfo.value = info
 })
 </script>
 
@@ -57,6 +82,12 @@ onMounted(async () => {
         <button class="btn sm" @click="showSettings = true">设置</button>
       </div>
     </header>
+
+    <div v-if="updateInfo" class="update-banner">
+      <span>发现新版本 {{ updateInfo.version }}：{{ updateNotes }}</span>
+      <button class="btn sm primary" :disabled="updating" @click="installUpdate">{{ updating ? '下载中…' : '更新' }}</button>
+    </div>
+    <div v-if="updateMsg" class="update-msg">{{ updateMsg }}</div>
 
     <main class="content">
       <component :is="tabs.find((t) => t.key === active).comp" :books="activeBooks" @open="selected = $event" />
