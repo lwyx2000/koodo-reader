@@ -58,7 +58,7 @@ class PopupTrans extends React.Component<PopupTransProps, PopupTransState> {
           },
           () => this.setState({ isFinishOutput: true })
         );
-      } catch (e: any) {
+      } catch (e) {
         console.error(e);
         this.setState({ translatedText: e?.message || "Translation failed", isFinishOutput: true });
       }

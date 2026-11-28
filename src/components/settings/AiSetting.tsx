@@ -67,7 +67,7 @@ export default class AiSetting extends React.Component<{}, State> {
         updatedAt: c.updatedAt,
       });
       toast.success("AI settings saved");
-    } catch (e: any) {
+    } catch (e) {
       this.setState({ saving: false });
       toast.error(e?.response?.data?.error || "Save failed");
     }
@@ -83,7 +83,7 @@ export default class AiSetting extends React.Component<{}, State> {
       } else {
         toast.error(r.detail || r.error || "Connection failed");
       }
-    } catch (e: any) {
+    } catch (e) {
       this.setState({ testing: false });
       toast.error(e?.message || "Connection failed");
     }

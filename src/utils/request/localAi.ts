@@ -35,7 +35,7 @@ export async function pingLocalAi(): Promise<{ ok: boolean; detail?: string; err
   try {
     const res = await axios.get(BASE + "/api/ai/ping");
     return res.data;
-  } catch (e: any) {
+  } catch (e) {
     return { ok: false, error: e?.response?.data?.error || e?.message || String(e) };
   }
 }
