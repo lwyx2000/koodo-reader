@@ -24,6 +24,7 @@ services:
       dockerfile: Dockerfile.server
     image: koodo-server:local
     container_name: koodo-server
+    user: "1000:1000"
     volumes:
       # 宿主目录 -> 容器 /data/ebook；server 内 BOOKS_DIR = UPLOADS_DIR/ebook = /data/ebook
       - /mnt/mydatac/ebook:/data/ebook
