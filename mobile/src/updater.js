@@ -42,12 +42,63 @@ async function sha256Hex(bytes) {
     .join('')
 }
 
-export async function checkUpdate() {
+/** 1.5.14 → [1,5,14]，用来比较「这个版本是不是真的比本机新」 */
+function versionParts(v) {
+  return String(v || '')
+    .split(/[^0-9]+/)
+    .filter((s) => s !== '')
+    .map(Number)
+}
+
+/** a 比 b 新返回 >0，相同返回 0，更旧返回 <0 */
+export function compareVersion(a, b) {
+  const pa = versionParts(a)
+  const pb = versionParts(b)
+  const len = Math.max(pa.length, pb.length)
+  for (let i = 0; i < len; i++) {
+    const x = pa[i] || 0
+    const y = pb[i] || 0
+    if (x !== y) return x > y ? 1 : -1
+  }
+  return 0
+}
+
+/* 用户点过「忽略」的版本记在本机：同一个版本不再反复弹，等下一个版本再说 */
+const IGNORE_KEY = 'booklib.update.ignored'
+
+function ignoredVersions() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(IGNORE_KEY) || '[]')
+    return Array.isArray(arr) ? arr : []
+  } catch (e) {
+    return []
+  }
+}
+
+export function ignoreVersion(version) {
+  if (!version) return
+  const list = ignoredVersions().filter((v) => compareVersion(v, version) !== 0)
+  list.push(String(version))
+  try {
+    localStorage.setItem(IGNORE_KEY, JSON.stringify(list.slice(-5)))
+  } catch (e) {
+    /* 隐私模式下写不进去就算了 */
+  }
+}
+
+/**
+ * 只有服务端版本号「确实比本机新」才提示。
+ * 之前只比 versionCode：重打包同名版本时本机构建号没跟上，就会一直提示
+ * 安装同一个版本。现在以版本名为准，同名的包一律不弹。
+ */
+export async function checkUpdate(manual = false) {
   try {
     const info = await api.appVersion()
     if (!info || info.available === false) return null
-    const remoteCode = Number(info.versionCode || 0)
-    return remoteCode > APP_VERSION_CODE ? info : null
+    if (compareVersion(info.version, APP_VERSION) <= 0) return null
+    // 启动时自动检查会跳过用户忽略过的版本；手动点「检查更新」要照实说
+    if (!manual && ignoredVersions().some((v) => compareVersion(v, info.version) === 0)) return null
+    return info
   } catch (e) {
     console.warn('check update failed', e)
     return null

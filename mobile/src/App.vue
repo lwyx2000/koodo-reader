@@ -11,7 +11,7 @@ import { allBooks, pendingCounts, saveBook } from './db'
 import brandLogo from './assets/logo-shijuan.png'
 import { bootstrap, syncNow, ping } from './sync'
 import { api, getBase } from './api'
-import { checkUpdate, downloadAndInstall } from './updater'
+import { checkUpdate, downloadAndInstall, ignoreVersion } from './updater'
 import { haptic } from './haptics'
 import { theme, toggleTheme } from './theme'
 import { queueProgress, flushProgress } from './progress'
@@ -211,6 +211,8 @@ async function installUpdate() {
   updateMsg.value = '正在下载安装包…'
   try {
     await downloadAndInstall(updateInfo.value)
+    // 已经交给系统安装器了，横幅先收起来，别在装好之后还挂着「发现新版本」
+    updateInfo.value = null
     updateMsg.value = '安装包已准备好，请按系统提示完成安装'
     setTimeout(() => (updateMsg.value = ''), 5000)
   } catch (e) {
@@ -218,6 +220,12 @@ async function installUpdate() {
   } finally {
     updating.value = false
   }
+}
+
+/** 这次不想装：记住这个版本，启动时就不再重复提示；想装可以去「我的」里手动检查 */
+function dismissUpdate() {
+  if (updateInfo.value) ignoreVersion(updateInfo.value.version)
+  updateInfo.value = null
 }
 
 function toggleSearch() {
@@ -536,6 +544,7 @@ onBeforeUnmount(() => {
     <div v-if="updateInfo" class="update-banner">
       <span>发现新版本 {{ updateInfo.version }}：{{ updateNotes }}</span>
       <button class="btn sm primary" :disabled="updating" @click="installUpdate">{{ updating ? '下载中…' : '更新' }}</button>
+      <button class="update-close" :disabled="updating" aria-label="忽略这个版本" @click="dismissUpdate">×</button>
     </div>
     <div v-if="updateMsg" class="update-msg">{{ updateMsg }}</div>
 

@@ -378,11 +378,18 @@ function bindTaps(contents) {
   )
   doc.addEventListener(
     'touchmove',
-    () => {
+    (e) => {
       moved = true
       noteTouch()
+      const t = e.touches && e.touches[0]
+      if (!t) return
+      const dx = t.clientX - x0
+      const dy = t.clientY - y0
+      // 认成横向滑动后立刻锁住纵向滚动：否则斜着划一下，正文会先被带着
+      // 上下挪一段（看着像「下滑」），等松手才淡入淡出翻页。
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) e.preventDefault()
     },
-    { passive: true }
+    { passive: false }
   )
   doc.addEventListener(
     'touchend',

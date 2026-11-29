@@ -122,15 +122,17 @@
   overflow: hidden;
 }
 
-/* 翻页淡入淡出：主题底色盖住正文，避免看到内容滑上滑下 */
+/* 翻页淡入淡出：主题底色盖住正文，避免看到内容滑上滑下。
+   过渡时长要和 Reader.vue 里的 170ms 跳页时机对齐（略短于跳页，保证盖严再跳）。 */
 .rd-page-veil {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 3;
   background: var(--rd-bg);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease;
+  transition: opacity 0.16s ease;
+  will-change: opacity;
 }
 .rd-page-veil.on {
   opacity: 1;

@@ -12,11 +12,13 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -175,6 +177,32 @@ try {
   log(`cap sync 未完成，降级为 cap copy：${String(e.message).split("\n")[0]}`);
   run("npx", ["cap", "copy", "android"], mobileRoot, env);
 }
+
+// 兜底同步：沙箱偶尔会拦住 cap 的批量删除，`cap copy` 就静默跳过复制，
+// 结果 manifest 是 1.5.15、APK 里还是旧前端（用户装完还提示同一个版本更新）。
+// 这里直接把 dist 原样铺进去，并清掉上一版留下的哈希文件。
+const distDir = join(mobileRoot, "dist");
+if (!existsSync(distDir)) throw new Error("dist 不存在，npm run build 没有产出");
+mkdirSync(publicDir, { recursive: true });
+cpSync(distDir, publicDir, { recursive: true, force: true });
+const publicAssets = join(publicDir, "assets");
+if (existsSync(publicAssets)) {
+  const keep = new Set(readdirSync(join(distDir, "assets")));
+  for (const f of readdirSync(publicAssets)) {
+    if (!keep.has(f)) rmSync(join(publicAssets, f), { recursive: true, force: true });
+  }
+}
+
+// 校验版本号真的进了打包的前端：入口 JS 里必须有这一版的版本字符串
+const entryFiles = readdirSync(publicAssets).filter((f) => /^index-.*\.js$/.test(f));
+const versionTag = JSON.stringify(pkg.version).slice(1, -1);
+const packaged = entryFiles.some((f) =>
+  readFileSync(join(publicAssets, f), "utf8").includes(versionTag)
+);
+if (!packaged) {
+  throw new Error(`web 资源没有同步到安卓工程：assets/public 的入口 JS 里找不到 ${versionTag}`);
+}
+log(`web 资源已同步并校验（${versionTag}）→ ${publicDir}`);
 
 const androidDir = join(mobileRoot, "android");
 const gradle = isWin ? "gradlew.bat" : "./gradlew";

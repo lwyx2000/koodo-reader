@@ -258,25 +258,29 @@ async function open() {
 
 const pageFading = ref(false)
 let fadeTimer = 0
+let fadeInTimer = 0
 
 /**
- * 翻页统一走淡入淡出：先用主题底色盖住正文，遮罩到位后瞬时跳到目标位置，
- * 再撤掉遮罩。这样左右滑/按钮翻页不会看到内容「滑上滑下」。
- * 纵向连续滚动不经过这里，保持原生手感。
+ * 左右翻页只做淡入淡出，正文绝不参与位移：
+ *   1. 主题底色淡入，把正文整页盖住（170ms，和 CSS 过渡对齐）；
+ *   2. 盖严之后瞬时跳到目标位置（instant，禁止平滑滚动）；
+ *   3. 盖着再停 60ms 让浏览器把新位置画完，然后淡出。
+ * 中间这一步停顿很关键：跳完立刻淡出的话，碰上首帧还没排版完，
+ * 眼睛会看到正文「滑了一下」。纵向连续滚动不经过这里。
  */
 function turn(dir) {
   const target = format.value === 'epub' ? epubRef.value : format.value === 'pdf' ? pdfRef.value : format.value === 'cbz' ? cbzRef.value : scrollRef.value
   if (!target || pageFading.value) return
   pageFading.value = true
   clearTimeout(fadeTimer)
+  clearTimeout(fadeInTimer)
   fadeTimer = setTimeout(() => {
-    // 遮罩盖住后再翻页，epub 用瞬时滚动，其余保持原样
-    if (dir > 0) target.next ? target.next(true) : target.scrollBy(1)
-    else target.prev ? target.prev(true) : target.scrollBy(-1)
-    requestAnimationFrame(() => {
+    if (dir > 0) target.next ? target.next(true) : target.scrollBy(1, true)
+    else target.prev ? target.prev(true) : target.scrollBy(-1, true)
+    fadeInTimer = setTimeout(() => {
       pageFading.value = false
-    })
-  }, 150)
+    }, 60)
+  }, 170)
 }
 
 function seek(pct) {
@@ -463,6 +467,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   document.body.style.overflow = ''
   clearTimeout(saveTimer)
+  clearTimeout(fadeTimer)
+  clearTimeout(fadeInTimer)
   if (aiController) aiController.abort()
   persistPos()
   revokePages(pages.value)

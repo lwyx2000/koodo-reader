@@ -122,7 +122,8 @@ async function check() {
   checking.value = true
   setBusy('正在检查更新…')
   try {
-    const found = await checkUpdate()
+    // 手动检查跳过「忽略」记录：用户主动问了就照实告诉他服务端是哪个版本
+    const found = await checkUpdate(true)
     info.value = found
     flash(found ? `发现新版本 ${found.version}` : `已是最新版本 v${APP_VERSION}`)
   } finally {

@@ -1616,6 +1616,26 @@ label {
   line-height: 1.5;
 }
 
+/* 不想装就点掉：同一版本不会再在启动时反复提醒 */
+.update-close {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1;
+}
+
+.update-close:active {
+  background: var(--neutral-soft);
+}
+
 .update-msg {
   padding: 9px 16px;
   background: var(--ok-banner-bg);

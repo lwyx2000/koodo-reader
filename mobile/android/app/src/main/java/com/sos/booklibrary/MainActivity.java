@@ -35,6 +35,34 @@ public class MainActivity extends BridgeActivity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         this.getBridge().getWebView().addJavascriptInterface(this, "BookLibraryAndroid");
+        clearStaleWebCache();
+    }
+
+    /**
+     * WebView 会把本地 index.html / JS 放进去做 HTTP 缓存，覆盖安装后偶尔仍在跑
+     * 上一版的前端代码：界面上是旧功能，还会一直提示「发现新版本」要装同一个版本。
+     * 每次 APK 版本号变化就清一次缓存，保证界面和安装的包一致。
+     */
+    private void clearStaleWebCache() {
+        try {
+            long code;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                code = getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+            } else {
+                code = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+            }
+            android.content.SharedPreferences sp = getSharedPreferences("booklib", MODE_PRIVATE);
+            if (sp.getLong("webAssetsVersion", -1L) == code) {
+                return;
+            }
+            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            if (webView != null) {
+                webView.clearCache(true);
+                webView.clearHistory();
+            }
+            sp.edit().putLong("webAssetsVersion", code).apply();
+        } catch (Exception ignored) {
+        }
     }
 
     private int systemBarHeight(String resName) {
