@@ -154,6 +154,29 @@ function scrollByView(dir) {
   scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.92, behavior: 'smooth' })
 }
 
+/* 左右滑动翻页；纵向滚动交给原生，不去抢它的手势 */
+let swipeX = 0
+let swipeY = 0
+let swiping = false
+
+function onSwipeStart(e) {
+  if (e.touches.length !== 1) return
+  swipeX = e.touches[0].clientX
+  swipeY = e.touches[0].clientY
+  swiping = true
+}
+
+function onSwipeEnd(e) {
+  if (!swiping) return
+  swiping = false
+  const t = e.changedTouches[0]
+  const dx = t.clientX - swipeX
+  const dy = t.clientY - swipeY
+  if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    scrollByView(dx < 0 ? 1 : -1)
+  }
+}
+
 async function load() {
   try {
     doc = await pdfjsLib.getDocument({ data: props.buffer, isEvalSupported: false }).promise
@@ -284,6 +307,8 @@ defineExpose({
     class="pdf-scroll"
     :style="{ background: (THEME[settings.theme] || THEME.paper).bg }"
     @click="onTap"
+    @touchstart.passive="onSwipeStart"
+    @touchend="onSwipeEnd"
   >
     <div
       ref="canvasHost"

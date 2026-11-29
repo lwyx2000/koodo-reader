@@ -5,9 +5,13 @@ import ePub from 'epubjs'
 const props = defineProps({
   buffer: { type: [ArrayBuffer, Object], required: true },
   settings: { type: Object, required: true },
-  startLoc: { type: String, default: '' }
+  startLoc: { type: String, default: '' },
+  /** 只有百分比没有 CFI 时（别的阅读器留下的记录），用它在定位表里反查位置 */
+  startPct: { type: Number, default: 0 },
+  /** 用来缓存定位表（book.id），避免每次打开都重新生成、进度一开始不准 */
+  bookKey: { type: String, default: '' }
 })
-const emit = defineEmits(['progress', 'toc', 'toggle', 'ready', 'error', 'next', 'prev'])
+const emit = defineEmits(['progress', 'toc', 'toggle', 'ready', 'error', 'next', 'prev', 'located'])
 
 const host = ref(null)
 let book = null
@@ -59,6 +63,138 @@ function flattenToc(items, depth = 0, out = []) {
   return out
 }
 
+/**
+ * 连续滚动模式下「翻一屏」：优先滚当前容器，滚到头才切到上/下一章。
+ * 这样向下滑能连续读，左右滑和底部按钮是「上一页/下一页」而不是跳章。
+ */
+function pageBy(dir) {
+  if (!rendition) return
+  const el = rendition.manager && rendition.manager.container
+  if (el && el.scrollHeight > el.clientHeight + 4) {
+    const max = el.scrollHeight - el.clientHeight
+    const before = el.scrollTop
+    const atEnd = dir > 0 && before >= max - 2
+    const atStart = dir < 0 && before <= 2
+    if (!atEnd && !atStart) {
+      try {
+        el.scrollBy({ top: dir * Math.max(120, el.clientHeight * 0.9), behavior: 'smooth' })
+        return
+      } catch (e) {
+        /* 不支持 scrollBy options 时退回整页 */
+        el.scrollTop = before + dir * el.clientHeight * 0.9
+        return
+      }
+    }
+  }
+  if (dir > 0) rendition.next()
+  else rendition.prev()
+}
+
+/* ---------- 定位表缓存：记住每本书的字符位置，进度条不再按章估算 ---------- */
+const LOC_PREFIX = 'booklib.loc.'
+
+/**
+ * 连续滚动模式下 display(href) 只把章节插进列表，滚动位置仍停在顶部，
+ * 所以等布局稳一点后，按目标章节的 view 再对一次 scrollTop，续读才落得准。
+ */
+function alignToTarget(target) {
+  if (!target || !book || !rendition) return
+  const section = book.spine.get(target)
+  const m = rendition.manager
+  if (!section || !m || !m.container) return
+  const views = m.views && m.views.all ? m.views.all() : []
+  const view = views.find((v) => v && v.section && v.section.index === section.index)
+  let top = view && view.element ? view.element.offsetTop : NaN
+  // CFI 能精确到章内某一段，用它算段落相对章节顶部的距离
+  if (isFinite(top) && String(target).startsWith('epubcfi(') && section.document) {
+    try {
+      const range = book.getRange(target)
+      const node = range && range.startContainer
+      const el = node ? (node.nodeType === 3 ? node.parentElement : node) : null
+      if (el) {
+        const base = section.document.documentElement.getBoundingClientRect().top
+        const within = Math.max(0, el.getBoundingClientRect().top - base)
+        if (within > 0) top += within
+      }
+    } catch (e) {
+      /* CFI 失效就停在章节开头 */
+    }
+  } else if (isFinite(top) && props.startPct > 0.005 && m.container.scrollHeight > m.container.clientHeight + 4) {
+    // 只有百分比（别的阅读器写的记录）时按比例补章内位置
+    const byPct = props.startPct * (m.container.scrollHeight - m.container.clientHeight)
+    if (Math.abs(byPct - top) > 8) top = byPct
+  }
+  if (isFinite(top) && top >= 0 && Math.abs(m.container.scrollTop - top) > 4) {
+    m.container.scrollTop = top
+  }
+  // 定位成功：告诉 Reader 可以按实际位置校准进度了（旧记录可能是别的阅读器按页算的，数值会不一样）
+  emit('located')
+  setTimeout(() => {
+    try {
+      const cur = rendition && rendition.currentLocation()
+      if (cur && !destroyed) {
+        lastProgressAt = 0
+        emitProgress(cur)
+      }
+    } catch (e) {
+      /* ignore */
+    }
+  }, 90)
+}
+
+/**
+ * 连续模式的容器高度是边滚边长的，刚 display 完就按百分比算会落在前面几章。
+ * 等 scrollHeight 连续两次不变（最多约 1.6 秒）后再按存下的百分比校准章内位置。
+ */
+function alignByPct(tries = 14) {
+  if (destroyed || !rendition || props.startPct <= 0.005) return
+  const c = rendition.manager && rendition.manager.container
+  if (!c) return
+  let last = -1
+  let stable = 0
+  const tick = () => {
+    if (destroyed || !rendition) return
+    const h = c.scrollHeight
+    if (h === last) stable += 1
+    else {
+      stable = 0
+      last = h
+    }
+    if (stable >= 2 && h > c.clientHeight + 4) {
+      const top = props.startPct * (h - c.clientHeight)
+      if (Math.abs(c.scrollTop - top) > 8) c.scrollTop = top
+      return
+    }
+    if (tries-- > 0) setTimeout(tick, 120)
+  }
+  tick()
+}
+
+function loadCachedLocations() {
+  if (!props.bookKey || !book) return false
+  try {
+    const raw = localStorage.getItem(LOC_PREFIX + props.bookKey)
+    if (!raw) return false
+    book.locations.load(raw)
+    return book.locations.length() > 0
+  } catch (e) {
+    return false
+  }
+}
+
+function saveLocations() {
+  if (!props.bookKey || !book) return
+  try {
+    const json = book.locations.save()
+    // localStorage 只有 5MB 左右，超大书放弃缓存，下次重新生成
+    if (json && json.length < 3.5 * 1024 * 1024) {
+      localStorage.setItem(LOC_PREFIX + props.bookKey, json)
+    }
+  } catch (e) {
+    /* 存不下不影响阅读 */
+  }
+}
+
 function bindTaps(contents) {
   let doc
   try {
@@ -96,8 +232,7 @@ function bindTaps(contents) {
       const dx = t.clientX - x0
       const dy = t.clientY - y0
       if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        if (dx < 0) emit('next')
-        else emit('prev')
+        pageBy(dx < 0 ? 1 : -1)
       }
     },
     { passive: true }
@@ -107,8 +242,8 @@ function bindTaps(contents) {
     if (tag === 'A') return
     const w = doc.documentElement.clientWidth || 1
     const x = e.clientX / w
-    if (x < 0.28) emit('prev')
-    else if (x > 0.72) emit('next')
+    if (x < 0.28) pageBy(-1)
+    else if (x > 0.72) pageBy(1)
     else emit('toggle')
   })
 }
@@ -135,7 +270,48 @@ function percentOf(loc) {
 
 function emitProgress(loc) {
   if (!loc || !loc.start) return
-  emit('progress', { pct: percentOf(loc), loc: loc.start.cfi || '' })
+  // 连续滚动时 relocated 很密，节流后再上报，避免进度条抖动
+  const now = Date.now()
+  if (now - lastProgressAt < 200) return
+  lastProgressAt = now
+  // 统一用渲染高度算百分比：relocated 的字符比例只覆盖到章节，章内会突然跳回
+  const byScroll = pctFromScroll()
+  emit('progress', { pct: byScroll === null ? percentOf(loc) : byScroll, loc: loc.start.cfi || '' })
+}
+
+/* ---------- 连续滚动：epub.js 只在跨章节时 relocated，章内滚动要自己算 ----------
+   用渲染高度做比例：continuous 会把章节按顺序铺开，容器 scrollTop 就是读者看到的
+   位置，比按脊索引估算直观，也不会因为定位表采样粒度粗而卡住不动。 */
+let maxScrollSeen = 0
+
+function pctFromScroll() {
+  const m = rendition && rendition.manager
+  const c = m && m.container
+  if (!c || !c.scrollHeight) return null
+  // 后续章节是边滚边加载的，分母只增不减，避免进度条突然往回跳
+  maxScrollSeen = Math.max(maxScrollSeen, c.scrollHeight)
+  const max = maxScrollSeen - c.clientHeight
+  if (max <= 0) return 0
+  return Math.min(1, Math.max(0, c.scrollTop / max))
+}
+
+let scrollTimer = 0
+function onScroll() {
+  clearTimeout(scrollTimer)
+  scrollTimer = setTimeout(() => {
+    if (destroyed || !rendition) return
+    const pct = pctFromScroll()
+    if (pct === null) return
+    let loc = ''
+    try {
+      const cur = rendition.currentLocation()
+      loc = (cur && cur.start && cur.start.cfi) || ''
+    } catch (e) {
+      /* ignore */
+    }
+    emit('progress', { pct, loc })
+    lastProgressAt = Date.now()
+  }, 240)
 }
 
 /**
@@ -174,6 +350,7 @@ function resolveTarget(target) {
 
 let lastBox = { w: 0, h: 0 }
 let resizeTimer = 0
+let lastProgressAt = 0
 
 /**
  * 尺寸变化后重排。
@@ -211,7 +388,9 @@ onMounted(async () => {
     rendition = book.renderTo(host.value, {
       width: '100%',
       height: '100%',
-      flow: 'paginated',
+      // 连续纵向滚动：手指往下滑就看下面的内容，左右滑动再用 pageBy 翻一屏
+      flow: 'scrolled',
+      manager: 'continuous',
       spread: 'none',
       allowScriptedContent: false
     })
@@ -226,7 +405,20 @@ onMounted(async () => {
     // 等 spine 就绪再定位，否则章节查不到会从头开始，跨端续读就丢了
     // 加超时兜底：坏文件也不该一直转圈
     await Promise.race([book.ready.catch(() => {}), new Promise((r) => setTimeout(r, 8000))])
-    const startTarget = resolveTarget(props.startLoc)
+    // 先把上次存下的定位表装回去，这样首屏的百分比就是按字符算的，不会显示成「第几章」
+    const cachedLocations = loadCachedLocations()
+    let startTarget = resolveTarget(props.startLoc)
+    // 只有百分比（别的阅读器按页算的）时，用定位表反查 CFI，比从章节开头打开更接近原位置
+    if (!startTarget && props.startPct > 0) {
+      try {
+        if (book.locations.length()) {
+          const cfi = book.locations.cfiFromPercentage(Math.min(1, Math.max(0, props.startPct)))
+          if (cfi) startTarget = cfi
+        }
+      } catch (e) {
+        /* 回退到从头打开 */
+      }
+    }
     try {
       await rendition.display(startTarget)
     } catch (e) {
@@ -234,6 +426,9 @@ onMounted(async () => {
       if (!startTarget) throw e
       await rendition.display()
     }
+    if (startTarget) setTimeout(() => alignToTarget(startTarget), 260)
+    // 章节内读到哪儿，按上次存的百分比再校准一次
+    if (props.startPct > 0.005) setTimeout(() => alignByPct(), 400)
     book.loaded.navigation
       .then((nav) => emit('toc', flattenToc(nav.toc)))
       .catch(() => emit('toc', []))
@@ -244,14 +439,20 @@ onMounted(async () => {
         resizeTimer = setTimeout(applyResize, 140)
       })
       observer.observe(host.value)
+      // 章内滚动不会有 relocated，单独听滚动容器，进度条才跟手
+      const scroller = rendition.manager && rendition.manager.container
+      if (scroller) scroller.addEventListener('scroll', onScroll, { passive: true })
     }
     if (!destroyed) emit('ready')
-    // 后台生成定位表，让百分比变准（不阻塞首屏）
+    // 后台生成定位表，让百分比变准（不阻塞首屏）；已经缓存过就不重复算
     try {
       await book.ready
       if (destroyed) return
-      await book.locations.generate(1400)
-      if (destroyed) return
+      if (!cachedLocations) {
+        await book.locations.generate(1200)
+        if (destroyed) return
+        saveLocations()
+      }
       const cur = rendition && rendition.currentLocation()
       if (cur) emitProgress(cur)
     } catch (e) {
@@ -270,7 +471,14 @@ watch(
 onBeforeUnmount(() => {
   destroyed = true
   clearTimeout(resizeTimer)
+  clearTimeout(scrollTimer)
   if (observer) observer.disconnect()
+  try {
+    const scroller = rendition && rendition.manager && rendition.manager.container
+    if (scroller) scroller.removeEventListener('scroll', onScroll)
+  } catch (e) {
+    /* ignore */
+  }
   try {
     rendition && rendition.destroy()
   } catch (e) {
@@ -304,8 +512,8 @@ function getChapterText() {
 
 defineExpose({
   getChapterText,
-  next: () => rendition && rendition.next(),
-  prev: () => rendition && rendition.prev(),
+  next: () => pageBy(1),
+  prev: () => pageBy(-1),
   goTo: (href) => {
     const target = resolveTarget(href)
     if (target && rendition) rendition.display(target)

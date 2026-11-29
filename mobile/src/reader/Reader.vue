@@ -124,7 +124,13 @@ const subtitle = computed(() => {
   if (format.value === 'cbz' && pageInfo.value.total) return `${formatLabel.value} · ${pageInfo.value.page}/${pageInfo.value.total}`
   return formatLabel.value + (fromCache.value ? ' · 已存本机' : '')
 })
-const percentText = computed(() => Math.round(progress.value * 100) + '%')
+const percentText = computed(() => {
+  const p = progress.value * 100
+  if (p <= 0) return '0%'
+  if (p >= 100) return '100%'
+  // 小数位让长书里的小幅滚动也能看出变化，不然一直停在同一个整数
+  return (p < 10 ? p.toFixed(1) : Math.round(p)) + '%'
+})
 
 const themeOptions = [
   { key: 'paper', label: '纸白' },
@@ -142,6 +148,12 @@ function readPos() {
 
 let saveTimer = 0
 let lastLoc = startLoc
+// 打开初期的 relocated 落在封面/第一节，不能拿来覆盖上次读到的进度
+let openAt = 0
+let progressArmed = false
+// 下限取「本机记录」和「服务端进度」里更靠后的那个：本机记录有时是上次打开时被封面写脏的 0%，
+// 只信它会让续读进度被一次次清零
+let progressFloor = Math.max(startPct, Math.min(1, Math.max(0, Number(props.book.progress || 0) / 100)))
 
 function persistPos() {
   const payload = {
@@ -162,7 +174,20 @@ function savePos() {
   saveTimer = setTimeout(persistPos, 400)
 }
 
+function onLocated() {
+  // 已经准确落到上次读到的章节，后续位置都可信（哪怕数值比旧记录小，
+  // 那是别的阅读器按页算的，这里按字符算）
+  progressArmed = true
+}
+
 function onProgress(p) {
+  // 打开瞬间渲染器会先报封面位置（0%），直接存下去会把续读进度清零；
+  // 位置明显比上次读到的更靠前时先忽略，等定位稳定或用户真的往后读再记录。
+  if (!progressArmed) {
+    if (typeof p.pct === 'number' && p.pct + 0.02 < progressFloor) return
+    if (Date.now() - openAt < 900) return
+    progressArmed = true
+  }
   if (typeof p.pct === 'number' && isFinite(p.pct)) progress.value = Math.min(1, Math.max(0, p.pct))
   if (p.page) pageInfo.value = { page: p.page, total: p.total || pageInfo.value.total }
   if (p.total) pageInfo.value = { page: p.page || pageInfo.value.page, total: p.total }
@@ -191,6 +216,8 @@ function reopenFromStart() {
   ignoreSavedLoc.value = true
   lastLoc = ''
   progress.value = 0
+  // 主动从头打开：不再用旧进度做下限，否则前面几章永远存不进去
+  progressFloor = 0
   open()
 }
 
@@ -198,6 +225,8 @@ async function open() {
   loading.value = true
   error.value = ''
   restartable.value = false
+  openAt = Date.now()
+  progressArmed = false
   try {
     if (format.value === 'unsupported') {
       throw new Error('暂不支持在 App 内阅读该格式')
@@ -210,7 +239,7 @@ async function open() {
     if (format.value === 'docx') html.value = await buildDocxHtml(res.buffer)
     else if (['txt', 'md', 'html', 'fb2'].includes(format.value)) html.value = await buildTextHtml(res.buffer, format.value)
     else if (format.value === 'cbz') pages.value = await buildCbzPages(res.buffer)
-    progress.value = startPct
+    progress.value = progressFloor
     loading.value = false
   } catch (e) {
     loading.value = false
@@ -472,11 +501,14 @@ onBeforeUnmount(() => {
         :buffer="buffer"
         :settings="settings"
         :start-loc="startLocEff"
+        :start-pct="startPct"
+        :book-key="book.id"
         @progress="onProgress"
         @toc="toc = $event"
         @toggle="onTapZone"
         @next="turn(1)"
         @prev="turn(-1)"
+        @located="onLocated"
         @error="onReaderError"
       />
 
