@@ -138,6 +138,73 @@ function emitProgress(loc) {
   emit('progress', { pct: percentOf(loc), loc: loc.start.cfi || '' })
 }
 
+/**
+ * 校验起读位置：只接受 epub.js 认得的 CFI / href。
+ * 注意两点：
+ * 1. 传进来的可能是别的阅读器留下的 JSON 位置串，直接丢给 display() 会抛
+ *    “No Section Found” 并白屏；
+ * 2. 它们记的 href 常常带压缩包前缀（OEBPS/Text/a.xhtml），而 spine 里是
+ *    相对 OPF 的路径（Text/a.xhtml），所以逐级去掉前缀再匹配。
+ */
+function resolveTarget(target) {
+  if (!target || !book) return undefined
+  const raw = String(target).trim()
+  if (!raw) return undefined
+  const candidates = []
+  const push = (v) => {
+    if (v && candidates.indexOf(v) === -1) candidates.push(v)
+  }
+  const noHash = raw.split('#')[0]
+  push(raw)
+  push(noHash)
+  let s = noHash
+  while (s.indexOf('/') > -1) {
+    s = s.slice(s.indexOf('/') + 1)
+    push(s)
+  }
+  for (const c of candidates) {
+    try {
+      if (book.spine.get(c)) return c
+    } catch (e) {
+      /* 换下一个候选 */
+    }
+  }
+  return undefined
+}
+
+let lastBox = { w: 0, h: 0 }
+let resizeTimer = 0
+
+/**
+ * 尺寸变化后重排。
+ * 注意 epub.js 的 manager.resize() 会 clear() 掉所有 view 却不重绘，
+ * 而且它内部记录的是整数尺寸，所以这里必须先取整再比较，
+ * 否则每次小数抖动都会把正文清空成白屏。
+ */
+function applyResize() {
+  if (!rendition || !host.value || destroyed) return
+  const w = Math.round(host.value.clientWidth)
+  const h = Math.round(host.value.clientHeight)
+  if (w < 2 || h < 2) return
+  if (w === lastBox.w && h === lastBox.h) return
+  lastBox = { w, h }
+  let cfi = ''
+  try {
+    const cur = rendition.currentLocation()
+    cfi = (cur && cur.start && cur.start.cfi) || ''
+  } catch (e) {
+    /* ignore */
+  }
+  rendition.resize(w, h)
+  if (rendition.manager && !rendition.manager.views.length) {
+    try {
+      rendition.display(cfi || undefined)
+    } catch (e) {
+      /* ignore */
+    }
+  }
+}
+
 onMounted(async () => {
   try {
     book = ePub(props.buffer)
@@ -151,16 +218,30 @@ onMounted(async () => {
     applyTheme()
     rendition.hooks.content.register(bindTaps)
     rendition.on('relocated', emitProgress)
-    await rendition.display(props.startLoc || undefined)
+    // epub.js 渲染失败只发 displayerror，promise 既不 resolve 也不 reject，
+    // 不接这个事件就会一直白屏
+    rendition.on('displayerror', (err) => {
+      emit('error', err instanceof Error ? err : new Error((err && err.message) || '章节渲染失败'))
+    })
+    // 等 spine 就绪再定位，否则章节查不到会从头开始，跨端续读就丢了
+    // 加超时兜底：坏文件也不该一直转圈
+    await Promise.race([book.ready.catch(() => {}), new Promise((r) => setTimeout(r, 8000))])
+    const startTarget = resolveTarget(props.startLoc)
+    try {
+      await rendition.display(startTarget)
+    } catch (e) {
+      // 定位失败也要把书打开，从第一章开始，别停在白屏
+      if (!startTarget) throw e
+      await rendition.display()
+    }
     book.loaded.navigation
       .then((nav) => emit('toc', flattenToc(nav.toc)))
       .catch(() => emit('toc', []))
     if (host.value) {
+      lastBox = { w: Math.round(host.value.clientWidth), h: Math.round(host.value.clientHeight) }
       observer = new ResizeObserver(() => {
-        if (rendition && host.value) {
-          const r = host.value.getBoundingClientRect()
-          rendition.resize(Math.max(1, r.width), Math.max(1, r.height))
-        }
+        clearTimeout(resizeTimer)
+        resizeTimer = setTimeout(applyResize, 140)
       })
       observer.observe(host.value)
     }
@@ -188,6 +269,7 @@ watch(
 
 onBeforeUnmount(() => {
   destroyed = true
+  clearTimeout(resizeTimer)
   if (observer) observer.disconnect()
   try {
     rendition && rendition.destroy()
@@ -206,20 +288,28 @@ onBeforeUnmount(() => {
 defineExpose({
   next: () => rendition && rendition.next(),
   prev: () => rendition && rendition.prev(),
-  goTo: (href) => rendition && rendition.display(href),
+  goTo: (href) => {
+    const target = resolveTarget(href)
+    if (target && rendition) rendition.display(target)
+  },
   seek: (pct) => {
-    if (!book) return
+    if (!book || !rendition) return
+    const ratio = Math.min(1, Math.max(0, pct))
     try {
       if (book.locations && book.locations.length && book.locations.length()) {
-        rendition.display(pct)
-        return
+        // 百分比要先换成 CFI；直接 display(0.5) 会被当成脊索引
+        const cfi = book.locations.cfiFromPercentage(ratio)
+        if (cfi) {
+          rendition.display(cfi)
+          return
+        }
       }
     } catch (e) {
       /* 回退到脊索引 */
     }
     const items = spineItems()
     if (!items.length) return
-    const idx = Math.min(items.length - 1, Math.max(0, Math.round(pct * (items.length - 1))))
+    const idx = Math.min(items.length - 1, Math.max(0, Math.round(ratio * (items.length - 1))))
     if (items[idx]) rendition.display(items[idx].href)
   }
 })

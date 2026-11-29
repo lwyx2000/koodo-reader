@@ -47,21 +47,59 @@ const chrome = ref(true)
 const panel = ref('')
 const progress = ref(0)
 const pageInfo = ref({ page: 0, total: 0 })
+// 文件已读到本机、只是渲染失败，可以「从头打开」
+const restartable = ref(false)
 
 const epubRef = ref(null)
 const pdfRef = ref(null)
 const scrollRef = ref(null)
 const cbzRef = ref(null)
 
+// 定位失败重试时，忽略本机/服务端记录的位置，从头打开
+const ignoreSavedLoc = ref(false)
+const startLocEff = computed(() => (ignoreSavedLoc.value ? '' : startLoc))
+
 const posKey = computed(() => 'booklib.reader.pos.' + props.book.id)
 const saved = readPos()
+
+/**
+ * 解析服务端/本地存下来的阅读位置。
+ * 老数据里是别的阅读器写的 JSON（{chapterHref, percentage…}），
+ * 不能直接交给 epub.js，所以这里统一归一化成 { loc, pct }。
+ */
+function parseLoc(raw) {
+  if (!raw) return { loc: '', pct: null }
+  const s = String(raw).trim()
+  if (!s) return { loc: '', pct: null }
+  if (s.startsWith('epubcfi(')) return { loc: s, pct: null }
+  if (s.startsWith('{')) {
+    try {
+      const o = JSON.parse(s)
+      let href = o.chapterHref || ''
+      // 少数记录把 CFI 数组塞进 chapterHref，App 用不上
+      if (typeof href !== 'string' || href.startsWith('[')) href = ''
+      let pct = Number(o.percentage)
+      if (!isFinite(pct)) pct = null
+      else pct = pct > 1 ? Math.min(1, pct / 100) : Math.max(0, pct)
+      return { loc: href, pct }
+    } catch (e) {
+      return { loc: '', pct: null }
+    }
+  }
+  if (/\.(x?html?|htm)$/i.test(s)) return { loc: s, pct: null }
+  return { loc: '', pct: null }
+}
+
+const remote = parseLoc(props.book.progress_location)
 // 本机记录优先，其次用服务端同步回来的阅读位置（跨端续读）
-const startLoc = saved.loc || props.book.progress_location || ''
+const startLoc = saved.loc || remote.loc || ''
 const startPage = saved.page || 0
 const startPct =
   typeof saved.pct === 'number'
     ? saved.pct
-    : Math.min(1, Math.max(0, Number(props.book.progress || 0) / 100))
+    : typeof remote.pct === 'number'
+      ? remote.pct
+      : Math.min(1, Math.max(0, Number(props.book.progress || 0) / 100))
 
 const formatLabel = computed(() => FORMAT_TITLE[format.value] || '电子书')
 const subtitle = computed(() => {
@@ -117,9 +155,33 @@ function onProgress(p) {
   emit('progress', { pct: progress.value, loc: lastLoc || null })
 }
 
+/** 阅读器内部渲染失败：一定要露出来，不能留白屏 */
+function onReaderError(e) {
+  const msg = (e && e.message) || '渲染失败'
+  loading.value = false
+  // 文件已经读到本机了，能从头再试一次
+  restartable.value = true
+  error.value = /no section|not found|invalid/i.test(msg) ? '这本书没能打开到上次的位置' : '这本书渲染失败了'
+  errorDetail.value = '可以先从头打开；还是不行就下载到本机，用系统里的阅读器看。'
+}
+
+/** 定位失败后从头重开：丢掉本机位置记录，服务端进度也一并忽略 */
+function reopenFromStart() {
+  try {
+    localStorage.removeItem(posKey.value)
+  } catch (e) {
+    /* ignore */
+  }
+  ignoreSavedLoc.value = true
+  lastLoc = ''
+  progress.value = 0
+  open()
+}
+
 async function open() {
   loading.value = true
   error.value = ''
+  restartable.value = false
   try {
     if (format.value === 'unsupported') {
       throw new Error('暂不支持在 App 内阅读该格式')
@@ -252,7 +314,8 @@ onBeforeUnmount(() => {
         <p class="rd-dim">{{ errorDetail }}</p>
         <div class="rd-error-actions">
           <a class="rd-btn" :href="api.downloadUrl(book.filename)" download>下载到本机</a>
-          <button class="rd-btn ghost" @click="open">重试</button>
+          <button v-if="restartable" class="rd-btn ghost" @click="reopenFromStart">从头打开</button>
+          <button v-else class="rd-btn ghost" @click="open">重试</button>
         </div>
       </div>
 
@@ -261,12 +324,13 @@ onBeforeUnmount(() => {
         ref="epubRef"
         :buffer="buffer"
         :settings="settings"
-        :start-loc="startLoc"
+        :start-loc="startLocEff"
         @progress="onProgress"
         @toc="toc = $event"
         @toggle="onTapZone"
         @next="turn(1)"
         @prev="turn(-1)"
+        @error="onReaderError"
       />
 
       <PdfReader
@@ -277,6 +341,7 @@ onBeforeUnmount(() => {
         :start-page="startPage"
         @progress="onProgress"
         @toggle="onTapZone"
+        @error="onReaderError"
       />
 
       <CbzReader
