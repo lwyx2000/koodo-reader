@@ -1,10 +1,11 @@
 {
   "name": "shijuan-mobile",
-  "version": "1.5.10",
-  "androidVersionCode": 16,
+  "version": "1.5.11",
+  "androidVersionCode": 17,
   "androidReleaseNotes": [
-    "阅读页点击屏幕不再翻页，避免误触；翻页统一为左右滑动，点中间照常唤出/隐藏工具栏",
-    "EPUB、PDF、TXT 的翻页手感保持一致"
+    "扫码查到图书后提示会变成「已查到书名」，并直接显示封面，不再一直停在「正在查询」",
+    "保存实体书成功后有明确提示，弹层不关闭，可以连续扫下一本，不用反复进出",
+    "阅读页点击屏幕不再翻页，避免误触；翻页统一为左右滑动"
   ],
   "private": true,
   "type": "module",

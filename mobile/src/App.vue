@@ -623,6 +623,7 @@ onBeforeUnmount(() => {
       :books="books"
       @close="showImport = false"
       @imported="reload(); showImport = false; refresh()"
+      @saved="reload(); refresh()"
     />
     <BookDetail
       v-if="selected"

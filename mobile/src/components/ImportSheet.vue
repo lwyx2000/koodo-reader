@@ -11,7 +11,7 @@ const props = defineProps({
   /** App 里已有的书目，离线时也能判重 */
   books: { type: Array, default: () => [] }
 })
-const emit = defineEmits(['close', 'imported'])
+const emit = defineEmits(['close', 'imported', 'saved'])
 const busy = ref(false)
 const step = ref('menu')
 const message = ref('')
@@ -119,7 +119,13 @@ async function scan() {
       cover_url: meta.cover_url || '',
       summary: meta.summary || ''
     })
-    if (!form.title) message.value = isbnFailText(meta)
+    if (form.title) {
+      // 查到了就把「正在查询」换成明确反馈，别让人以为还卡着
+      const src = SOURCE_NAMES[meta.source] || ''
+      message.value = src ? `已查到《${form.title}》· ${src}，请核对后保存` : `已查到《${form.title}》，请核对后保存`
+    } else {
+      message.value = isbnFailText(meta)
+    }
     step.value = 'form'
   } finally {
     busy.value = false
@@ -130,6 +136,13 @@ function manual() {
   form.isbn = ''
   message.value = ''
   step.value = 'form'
+}
+
+function resetForm() {
+  Object.assign(form, {
+    isbn: '', title: '', author: '', publisher: '', year: null, pages: null,
+    cover_url: '', summary: ''
+  })
 }
 
 async function savePhysical() {
@@ -173,6 +186,7 @@ async function savePhysical() {
     // 在线时交给服务端再判一次重（防两台设备同时入库），离线就存本机等同步
     const res = await api.importBook(book)
     if (res.duplicate) {
+      busy.value = false
       message.value = dupMessage(res.book || book)
       step.value = 'menu'
       return
@@ -181,7 +195,12 @@ async function savePhysical() {
     await saveBook(book)
   }
   haptic(8)
-  emit('imported')
+  // 保存成功：明确提示，清掉上一本的信息回到扫码入口，不关闭弹层，方便连续录入
+  showToast(`《${title}》已加入实体书`)
+  resetForm()
+  message.value = `《${title}》已保存，可继续扫下一本`
+  step.value = 'menu'
+  emit('saved')
   busy.value = false
 }
 
@@ -292,6 +311,9 @@ onMounted(async () => {
 
       <template v-else>
         <div class="notice" v-if="message">{{ message }}</div>
+        <div v-if="form.cover_url" class="scan-cover">
+          <img :src="api.coverUrl(form.cover_url)" alt="封面" @error="$event.target.style.display='none'" />
+        </div>
         <label>书名</label><input v-model="form.title" />
         <label>作者</label><input v-model="form.author" />
         <label>出版社</label><input v-model="form.publisher" />
