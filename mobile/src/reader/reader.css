@@ -122,6 +122,20 @@
   overflow: hidden;
 }
 
+/* 翻页淡入淡出：主题底色盖住正文，避免看到内容滑上滑下 */
+.rd-page-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--rd-bg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.rd-page-veil.on {
+  opacity: 1;
+}
+
 .epub-host,
 .pdf-scroll,
 .text-scroll,

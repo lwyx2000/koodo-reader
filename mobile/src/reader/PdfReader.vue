@@ -10,7 +10,7 @@ const props = defineProps({
   settings: { type: Object, required: true },
   startPage: { type: Number, default: 0 }
 })
-const emit = defineEmits(['progress', 'toggle', 'ready', 'error'])
+const emit = defineEmits(['progress', 'toggle', 'ready', 'error', 'next', 'prev'])
 
 const scroller = ref(null)
 const canvasHost = ref(null)
@@ -149,9 +149,9 @@ function onTap() {
   emit('toggle')
 }
 
-function scrollByView(dir) {
+function scrollByView(dir, instant = false) {
   if (!scroller.value) return
-  scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.92, behavior: 'smooth' })
+  scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.92, behavior: instant ? 'auto' : 'smooth' })
 }
 
 /* 左右滑动翻页；纵向滚动交给原生，不去抢它的手势 */
@@ -173,7 +173,7 @@ function onSwipeEnd(e) {
   const dx = t.clientX - swipeX
   const dy = t.clientY - swipeY
   if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-    scrollByView(dx < 0 ? 1 : -1)
+    emit(dx < 0 ? 'next' : 'prev')
   }
 }
 
@@ -287,8 +287,8 @@ async function getChapterText() {
 
 defineExpose({
   getChapterText,
-  next: () => scrollByView(1),
-  prev: () => scrollByView(-1),
+  next: (instant) => scrollByView(1, instant),
+  prev: (instant) => scrollByView(-1, instant),
   scrollBy: scrollByView,
   seek: (pct) => {
     const n = Math.min(total.value, Math.max(1, Math.round(pct * (total.value - 1)) + 1))

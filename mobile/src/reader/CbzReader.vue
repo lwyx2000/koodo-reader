@@ -60,9 +60,17 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
-  scrollBy: (dir) => {
+  scrollBy: (dir, instant = false) => {
     if (!scroller.value) return
-    scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.95, behavior: 'smooth' })
+    scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.95, behavior: instant ? 'auto' : 'smooth' })
+  },
+  next: (instant) => {
+    if (!scroller.value) return
+    scroller.value.scrollBy({ top: scroller.value.clientHeight * 0.95, behavior: instant ? 'auto' : 'smooth' })
+  },
+  prev: (instant) => {
+    if (!scroller.value) return
+    scroller.value.scrollBy({ top: -scroller.value.clientHeight * 0.95, behavior: instant ? 'auto' : 'smooth' })
   },
   seek: (pct) => {
     if (!scroller.value) return

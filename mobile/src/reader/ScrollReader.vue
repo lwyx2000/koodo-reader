@@ -6,7 +6,7 @@ const props = defineProps({
   settings: { type: Object, required: true },
   startPct: { type: Number, default: 0 }
 })
-const emit = defineEmits(['progress', 'toggle', 'ready'])
+const emit = defineEmits(['progress', 'toggle', 'ready', 'next', 'prev'])
 
 const scroller = ref(null)
 let timer = 0
@@ -50,9 +50,7 @@ function onSwipeEnd(e) {
   const dx = t.clientX - swipeX
   const dy = t.clientY - swipeY
   if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-    const el = scroller.value
-    if (!el) return
-    el.scrollBy({ top: (dx < 0 ? 1 : -1) * el.clientHeight * 0.9, behavior: 'smooth' })
+    emit(dx < 0 ? 'next' : 'prev')
   }
 }
 
@@ -89,9 +87,17 @@ defineExpose({
     scroller.value
       ? (scroller.value.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 20000)
       : '',
-  scrollBy: (dir) => {
+  scrollBy: (dir, instant = false) => {
     if (!scroller.value) return
-    scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.9, behavior: 'smooth' })
+    scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.9, behavior: instant ? 'auto' : 'smooth' })
+  },
+  next: (instant) => {
+    if (!scroller.value) return
+    scroller.value.scrollBy({ top: scroller.value.clientHeight * 0.9, behavior: instant ? 'auto' : 'smooth' })
+  },
+  prev: (instant) => {
+    if (!scroller.value) return
+    scroller.value.scrollBy({ top: -scroller.value.clientHeight * 0.9, behavior: instant ? 'auto' : 'smooth' })
   },
   seek: (pct) => {
     if (!scroller.value) return

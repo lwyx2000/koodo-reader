@@ -67,7 +67,7 @@ function flattenToc(items, depth = 0, out = []) {
  * 连续滚动模式下「翻一屏」：优先滚当前容器，滚到头才切到上/下一章。
  * 这样向下滑能连续读，左右滑和底部按钮是「上一页/下一页」而不是跳章。
  */
-function pageBy(dir) {
+function pageBy(dir, instant = false) {
   if (!rendition) return
   const el = rendition.manager && rendition.manager.container
   if (el && el.scrollHeight > el.clientHeight + 4) {
@@ -76,18 +76,22 @@ function pageBy(dir) {
     const atEnd = dir > 0 && before >= max - 2
     const atStart = dir < 0 && before <= 2
     if (!atEnd && !atStart) {
-      try {
-        el.scrollBy({ top: dir * Math.max(120, el.clientHeight * 0.9), behavior: 'smooth' })
-        return
-      } catch (e) {
-        /* 不支持 scrollBy options 时退回整页 */
-        el.scrollTop = before + dir * el.clientHeight * 0.9
-        return
+      const step = dir * Math.max(120, el.clientHeight * 0.9)
+      // 淡入淡出翻页时用瞬时滚动：遮罩盖住后才跳位置，不能再叠一段平滑滚动
+      if (instant) {
+        el.scrollTop = before + step
+      } else {
+        try {
+          el.scrollBy({ top: step, behavior: 'smooth' })
+        } catch (e) {
+          el.scrollTop = before + step
+        }
       }
+      return
     }
   }
-  if (dir > 0) rendition.next()
-  else rendition.prev()
+  if (dir > 0) return rendition.next()
+  return rendition.prev()
 }
 
 /* ---------- 定位表缓存：记住每本书的字符位置，进度条不再按章估算 ---------- */
@@ -97,8 +101,12 @@ const LOC_PREFIX = 'booklib.loc.'
  * 连续滚动模式下 display(href) 只把章节插进列表，滚动位置仍停在顶部，
  * 所以等布局稳一点后，按目标章节的 view 再对一次 scrollTop，续读才落得准。
  */
+// 用户一旦开始滑动，后台的定位校准就不能再抢滚动条，否则会出现
+// 「先看到下面的内容，又被拉回上面」的跳动。
+let userInteracted = false
+
 function alignToTarget(target) {
-  if (!target || !book || !rendition) return
+  if (userInteracted || !target || !book || !rendition) return
   const section = book.spine.get(target)
   const m = rendition.manager
   if (!section || !m || !m.container) return
@@ -147,13 +155,13 @@ function alignToTarget(target) {
  * 等 scrollHeight 连续两次不变（最多约 1.6 秒）后再按存下的百分比校准章内位置。
  */
 function alignByPct(tries = 14) {
-  if (destroyed || !rendition || props.startPct <= 0.005) return
+  if (destroyed || userInteracted || !rendition || props.startPct <= 0.005) return
   const c = rendition.manager && rendition.manager.container
   if (!c) return
   let last = -1
   let stable = 0
   const tick = () => {
-    if (destroyed || !rendition) return
+    if (destroyed || userInteracted || !rendition) return
     const h = c.scrollHeight
     if (h === last) stable += 1
     else {
@@ -211,6 +219,7 @@ function bindTaps(contents) {
   doc.addEventListener(
     'touchstart',
     (e) => {
+      userInteracted = true
       const t = e.changedTouches[0]
       x0 = t.clientX
       y0 = t.clientY
@@ -236,7 +245,8 @@ function bindTaps(contents) {
       if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
         suppressClick = true
         setTimeout(() => { suppressClick = false }, 400)
-        pageBy(dx < 0 ? 1 : -1)
+        // 交给父组件统一做淡入淡出翻页，不再在这里直接滚动
+        emit(dx < 0 ? 'next' : 'prev')
       }
     },
     { passive: true }
@@ -447,7 +457,12 @@ onMounted(async () => {
       observer.observe(host.value)
       // 章内滚动不会有 relocated，单独听滚动容器，进度条才跟手
       const scroller = rendition.manager && rendition.manager.container
-      if (scroller) scroller.addEventListener('scroll', onScroll, { passive: true })
+      if (scroller) {
+        // 防止滚到边界时整页回弹，造成「内容又滑下来」的错觉
+        scroller.style.overscrollBehavior = 'contain'
+        scroller.addEventListener('scroll', onScroll, { passive: true })
+        scroller.addEventListener('touchstart', () => { userInteracted = true }, { passive: true })
+      }
     }
     if (!destroyed) emit('ready')
     // 后台生成定位表，让百分比变准（不阻塞首屏）；已经缓存过就不重复算

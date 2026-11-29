@@ -252,11 +252,27 @@ async function open() {
   }
 }
 
+const pageFading = ref(false)
+let fadeTimer = 0
+
+/**
+ * 翻页统一走淡入淡出：先用主题底色盖住正文，遮罩到位后瞬时跳到目标位置，
+ * 再撤掉遮罩。这样左右滑/按钮翻页不会看到内容「滑上滑下」。
+ * 纵向连续滚动不经过这里，保持原生手感。
+ */
 function turn(dir) {
   const target = format.value === 'epub' ? epubRef.value : format.value === 'pdf' ? pdfRef.value : format.value === 'cbz' ? cbzRef.value : scrollRef.value
-  if (!target) return
-  if (dir > 0) target.next ? target.next() : target.scrollBy(1)
-  else target.prev ? target.prev() : target.scrollBy(-1)
+  if (!target || pageFading.value) return
+  pageFading.value = true
+  clearTimeout(fadeTimer)
+  fadeTimer = setTimeout(() => {
+    // 遮罩盖住后再翻页，epub 用瞬时滚动，其余保持原样
+    if (dir > 0) target.next ? target.next(true) : target.scrollBy(1)
+    else target.prev ? target.prev(true) : target.scrollBy(-1)
+    requestAnimationFrame(() => {
+      pageFading.value = false
+    })
+  }, 130)
 }
 
 function seek(pct) {
@@ -520,6 +536,8 @@ onBeforeUnmount(() => {
         :start-page="startPage"
         @progress="onProgress"
         @toggle="onTapZone"
+        @next="turn(1)"
+        @prev="turn(-1)"
         @error="onReaderError"
       />
 
@@ -530,6 +548,8 @@ onBeforeUnmount(() => {
         :start-pct="startPct"
         @progress="onProgress"
         @toggle="onTapZone"
+        @next="turn(1)"
+        @prev="turn(-1)"
       />
 
       <ScrollReader
@@ -540,7 +560,11 @@ onBeforeUnmount(() => {
         :start-pct="startPct"
         @progress="onProgress"
         @toggle="onTapZone"
+        @next="turn(1)"
+        @prev="turn(-1)"
       />
+
+      <div class="rd-page-veil" :class="{ on: pageFading }"></div>
     </div>
 
     <transition name="rd-fade">
