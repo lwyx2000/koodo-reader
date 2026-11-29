@@ -272,7 +272,7 @@ function turn(dir) {
     requestAnimationFrame(() => {
       pageFading.value = false
     })
-  }, 130)
+  }, 150)
 }
 
 function seek(pct) {

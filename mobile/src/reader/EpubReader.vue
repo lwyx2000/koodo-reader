@@ -79,12 +79,12 @@ function pageBy(dir, instant = false) {
       const step = dir * Math.max(120, el.clientHeight * 0.9)
       // 淡入淡出翻页时用瞬时滚动：遮罩盖住后才跳位置，不能再叠一段平滑滚动
       if (instant) {
-        el.scrollTop = before + step
+        setScrollTop(el, before + step)
       } else {
         try {
           el.scrollBy({ top: step, behavior: 'smooth' })
         } catch (e) {
-          el.scrollTop = before + step
+          setScrollTop(el, before + step)
         }
       }
       return
@@ -104,6 +104,86 @@ const LOC_PREFIX = 'booklib.loc.'
 // 用户一旦开始滑动，后台的定位校准就不能再抢滚动条，否则会出现
 // 「先看到下面的内容，又被拉回上面」的跳动。
 let userInteracted = false
+
+/* ---------- 滚动位置守卫 ----------
+   真机上偶尔会出现「手没动，位置自己往回跑一大截」：epub.js 在插入/回收章节时
+   按自己估算的高度补偿 scrollTop，碰上图片、字体晚到位就算错。这里记住最近的
+   位置，在没有触摸输入的情况下发现明显倒退就把位置还原。
+   所有我们自己改位置的地方都走 setScrollTop()，免得被自己的守卫拦下来。 */
+let lastTouchAt = 0
+let guardTop = 0
+let guardUntil = 0
+let guardBusy = false
+let displaying = false
+
+function noteTouch() {
+  lastTouchAt = Date.now()
+}
+
+function setScrollTop(c, v) {
+  if (!c) return
+  const max = Math.max(0, c.scrollHeight - c.clientHeight)
+  const next = Math.min(max, Math.max(0, v))
+  guardUntil = Date.now() + 400
+  c.scrollTop = next
+  guardTop = c.scrollTop
+}
+
+function guardScroll(c) {
+  if (!c || guardBusy) return
+  const top = c.scrollTop
+  // 主动跳章（目录/进度条/上下章）期间位置本来就该大改，不要拦
+  if (displaying) {
+    guardTop = top
+    return
+  }
+  const now = Date.now()
+  // 自己刚改过、或者手还在屏幕上（含刚抬手），都算正常滚动
+  if (now < guardUntil || now - lastTouchAt < 500) {
+    guardTop = top
+    return
+  }
+  if (top < guardTop - 100) {
+    guardBusy = true
+    c.scrollTop = guardTop
+    requestAnimationFrame(() => {
+      guardBusy = false
+    })
+    return
+  }
+  guardTop = top
+}
+
+/**
+ * 关掉 epub.js 的 trim。
+ * 它滚动时会删掉上方章节，再按自己估算的章节高度补偿 scrollTop；图片、字体
+ * 晚到位让实际高度变了以后，这个补偿就算错，正文会突然往回跳一大截
+ * （就是「先看到下面的内容，上面的内容又滑下来」）。保留占位不删即可：
+ * iframe 仍会被回收，只留一个等高的 div，内存不受影响，位置也不会再被改。
+ * 注意必须等 manager 建好（display 之后）才能覆盖。
+ */
+function disableTrim() {
+  const m = rendition && rendition.manager
+  if (!m || typeof m.trim !== 'function' || m.__rdNoTrim) return
+  m.__rdNoTrim = true
+  m.trim = () => Promise.resolve()
+}
+
+/** 跳章统一入口：期间关掉位置守卫，落位后再交还 */
+async function displayAt(target) {
+  if (!rendition) return
+  displaying = true
+  try {
+    await rendition.display(target)
+    disableTrim()
+  } finally {
+    setTimeout(() => {
+      displaying = false
+      const c = scroller()
+      if (c) guardTop = c.scrollTop
+    }, 700)
+  }
+}
 
 function alignToTarget(target) {
   if (userInteracted || !target || !book || !rendition) return
@@ -133,7 +213,7 @@ function alignToTarget(target) {
     if (Math.abs(byPct - top) > 8) top = byPct
   }
   if (isFinite(top) && top >= 0 && Math.abs(m.container.scrollTop - top) > 4) {
-    m.container.scrollTop = top
+    setScrollTop(m.container, top)
   }
   // 定位成功：告诉 Reader 可以按实际位置校准进度了（旧记录可能是别的阅读器按页算的，数值会不一样）
   emit('located')
@@ -154,7 +234,7 @@ function alignToTarget(target) {
  * 连续模式的容器高度是边滚边长的，刚 display 完就按百分比算会落在前面几章。
  * 等 scrollHeight 连续两次不变（最多约 1.6 秒）后再按存下的百分比校准章内位置。
  */
-function alignByPct(tries = 14) {
+function alignByPct(tries = 8) {
   if (destroyed || userInteracted || !rendition || props.startPct <= 0.005) return
   const c = rendition.manager && rendition.manager.container
   if (!c) return
@@ -170,7 +250,7 @@ function alignByPct(tries = 14) {
     }
     if (stable >= 2 && h > c.clientHeight + 4) {
       const top = props.startPct * (h - c.clientHeight)
-      if (Math.abs(c.scrollTop - top) > 8) c.scrollTop = top
+      if (Math.abs(c.scrollTop - top) > 8) setScrollTop(c, top)
       return
     }
     if (tries-- > 0) setTimeout(tick, 120)
@@ -203,6 +283,72 @@ function saveLocations() {
   }
 }
 
+/* ---------- 滚动位置锚定 ----------
+   epub.js 只在「把上一章插到正文前面」时补偿 scrollTop；章节里的图片加载完成、
+   字体晚到位导致 iframe 变高时，它只改高度、不补偿滚动位置，正在读的内容就被
+   顶下去，看起来就是「先看到下面的内容，然后上面的内容又滑下来」。真机上图片
+   解码慢、字体加载晚，所以只有手机会偶发，桌面几乎看不到。
+   这里用 ResizeObserver 盯每章的真实高度变化，自己把位置补回来。 */
+function scroller() {
+  const m = rendition && rendition.manager
+  return (m && m.container) || null
+}
+
+function watchGrowth(contents) {
+  let doc
+  try {
+    doc = contents.document
+  } catch (e) {
+    return
+  }
+  if (!doc || doc.__rdGrow) return
+  const win = doc.defaultView
+  const fe = win && win.frameElement
+  if (!fe || typeof ResizeObserver === 'undefined') return
+  doc.__rdGrow = true
+
+  // 记下每张图当前高度，才能分辨「是哪张图变高了」
+  const imgH = new Map()
+  const snapImgs = () => {
+    for (const img of doc.querySelectorAll('img')) imgH.set(img, img.getBoundingClientRect().height)
+  }
+  snapImgs()
+  let docH = doc.documentElement.scrollHeight
+
+  const ro = new ResizeObserver(() => {
+    const c = scroller()
+    if (destroyed || !c) return
+    // 这一章在滚动容器里的绝对顶部
+    const base = fe.getBoundingClientRect().top + c.scrollTop
+    let push = 0
+
+    for (const img of doc.querySelectorAll('img')) {
+      const h = img.getBoundingClientRect().height
+      const prev = imgH.get(img)
+      if (prev === undefined) {
+        imgH.set(img, h)
+        continue
+      }
+      if (h - prev > 0.5) {
+        const top = base + img.getBoundingClientRect().top
+        // 整张图在视口上方时，它变高只会把正在读的内容往下顶
+        if (top + prev <= c.scrollTop + 2) push += h - prev
+      }
+      imgH.set(img, h)
+    }
+
+    const h2 = doc.documentElement.scrollHeight
+    const dDoc = h2 - docH
+    docH = h2
+    // 没有图片参与（字体/样式）且整章都在视口上方时，按章节增量补
+    if (push <= 0 && dDoc > 0.5 && base + (h2 - dDoc) <= c.scrollTop + 2) push = dDoc
+
+    if (push > 0.5) setScrollTop(c, c.scrollTop + push)
+  })
+  ro.observe(doc.documentElement)
+  doc.__rdRO = ro
+}
+
 function bindTaps(contents) {
   let doc
   try {
@@ -212,6 +358,7 @@ function bindTaps(contents) {
   }
   if (!doc || doc.__rdBound) return
   doc.__rdBound = true
+  watchGrowth(contents)
   let x0 = 0
   let y0 = 0
   let moved = false
@@ -220,6 +367,7 @@ function bindTaps(contents) {
     'touchstart',
     (e) => {
       userInteracted = true
+      noteTouch()
       const t = e.changedTouches[0]
       x0 = t.clientX
       y0 = t.clientY
@@ -232,6 +380,7 @@ function bindTaps(contents) {
     'touchmove',
     () => {
       moved = true
+      noteTouch()
     },
     { passive: true }
   )
@@ -312,7 +461,10 @@ function pctFromScroll() {
 }
 
 let scrollTimer = 0
+let lastScrollAt = 0
 function onScroll() {
+  lastScrollAt = Date.now()
+  guardScroll(scroller())
   clearTimeout(scrollTimer)
   scrollTimer = setTimeout(() => {
     if (destroyed || !rendition) return
@@ -380,6 +532,13 @@ function applyResize() {
   const h = Math.round(host.value.clientHeight)
   if (w < 2 || h < 2) return
   if (w === lastBox.w && h === lastBox.h) return
+  // 滚动过程中不要重排：手机上系统栏/视口高度会抖几个像素，一重排全书高度都变，
+  // 正在读的位置就漂了。等手指停下来再处理尺寸变化。
+  if (Date.now() - lastScrollAt < 600) {
+    clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(applyResize, 400)
+    return
+  }
   lastBox = { w, h }
   let cfi = ''
   try {
@@ -388,7 +547,15 @@ function applyResize() {
   } catch (e) {
     /* ignore */
   }
+  const c = rendition.manager && rendition.manager.container
+  const beforeMax = c ? c.scrollHeight - c.clientHeight : 0
+  const ratio = c && beforeMax > 0 ? c.scrollTop / beforeMax : 0
   rendition.resize(w, h)
+  if (c && beforeMax > 0) {
+    // 重排后按比例回到原位置，旋转屏幕/缩放后不会跳到别处
+    const max = c.scrollHeight - c.clientHeight
+    if (max > 0) setScrollTop(c, ratio * max)
+  }
   if (rendition.manager && !rendition.manager.views.length) {
     try {
       rendition.display(cfi || undefined)
@@ -442,6 +609,7 @@ onMounted(async () => {
       if (!startTarget) throw e
       await rendition.display()
     }
+    disableTrim()
     if (startTarget) setTimeout(() => alignToTarget(startTarget), 260)
     // 章节内读到哪儿，按上次存的百分比再校准一次
     if (props.startPct > 0.005) setTimeout(() => alignByPct(), 400)
@@ -461,9 +629,14 @@ onMounted(async () => {
         // 防止滚到边界时整页回弹，造成「内容又滑下来」的错觉
         scroller.style.overscrollBehavior = 'contain'
         scroller.addEventListener('scroll', onScroll, { passive: true })
-        scroller.addEventListener('touchstart', () => { userInteracted = true }, { passive: true })
+        scroller.addEventListener('touchstart', () => {
+          userInteracted = true
+          noteTouch()
+        }, { passive: true })
       }
     }
+    // 开发期调试钩子：方便用 CDP 检查滚动/定位行为，生产构建不会保留
+    if (import.meta.env.DEV) window.__rd = { book, rendition }
     if (!destroyed) emit('ready')
     // 后台生成定位表，让百分比变准（不阻塞首屏）；已经缓存过就不重复算
     try {
@@ -533,11 +706,13 @@ function getChapterText() {
 
 defineExpose({
   getChapterText,
-  next: () => pageBy(1),
-  prev: () => pageBy(-1),
+  // 必须把 instant 透传下去：父组件翻页时是先盖遮罩再瞬时跳位置，
+  // 如果这里吞掉参数就会退回平滑滚动，看起来又是「内容滑上滑下」。
+  next: (instant) => pageBy(1, instant),
+  prev: (instant) => pageBy(-1, instant),
   goTo: (href) => {
     const target = resolveTarget(href)
-    if (target && rendition) rendition.display(target)
+    if (target) displayAt(target).catch(() => {})
   },
   seek: (pct) => {
     if (!book || !rendition) return
@@ -547,7 +722,7 @@ defineExpose({
         // 百分比要先换成 CFI；直接 display(0.5) 会被当成脊索引
         const cfi = book.locations.cfiFromPercentage(ratio)
         if (cfi) {
-          rendition.display(cfi)
+          displayAt(cfi).catch(() => {})
           return
         }
       }
@@ -557,7 +732,7 @@ defineExpose({
     const items = spineItems()
     if (!items.length) return
     const idx = Math.min(items.length - 1, Math.max(0, Math.round(ratio * (items.length - 1))))
-    if (items[idx]) rendition.display(items[idx].href)
+    if (items[idx]) displayAt(items[idx].href).catch(() => {})
   }
 })
 </script>
