@@ -31,9 +31,14 @@ export async function deleteLocalAiConfig(): Promise<void> {
   await axios.delete(BASE + "/api/ai/config");
 }
 
-export async function pingLocalAi(): Promise<{ ok: boolean; detail?: string; error?: string }> {
+// 传表单内容可直接测未保存的配置；留空的字段由服务端回退到已保存配置。
+export async function pingLocalAi(payload?: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}): Promise<{ ok: boolean; detail?: string; error?: string }> {
   try {
-    const res = await axios.get(BASE + "/api/ai/ping");
+    const res = await axios.post(BASE + "/api/ai/ping", payload || {});
     return res.data;
   } catch (e) {
     return { ok: false, error: e?.response?.data?.error || e?.message || String(e) };

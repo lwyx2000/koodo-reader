@@ -252,16 +252,19 @@ app.post('/api/ai/chat', async (req, res) => {
   }
 });
 
-app.get('/api/ai/ping', async (req, res) => {
-  const c = readAiConfig();
-  if (!c.enabled || !c.baseUrl || !c.apiKey || !c.model) {
-    return res.status(400).json({ ok: false, error: 'AI provider not configured' });
+// 实际探测 OpenAI 兼容接口。配置可以来自表单（未保存也能测）或服务端已保存的配置。
+async function doAiPing(c, res) {
+  const baseUrl = String(c.baseUrl || '').trim().replace(/\/+$/, '');
+  const apiKey = String(c.apiKey || '').trim();
+  const model = String(c.model || '').trim();
+  if (!baseUrl || !apiKey || !model) {
+    return res.status(400).json({ ok: false, error: '请先填写接口地址、API Key 和模型，再测试连接' });
   }
   try {
-    const upstream = await fetch(c.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+    const upstream = await fetch(baseUrl + '/chat/completions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + c.apiKey },
-      body: JSON.stringify({ model: c.model, messages: [{ role: 'user', content: 'Reply with OK only.' }], stream: false, max_tokens: 5 }),
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK only.' }], stream: false, max_tokens: 5 }),
       signal: AbortSignal.timeout(20000)
     });
     const txt = await upstream.text();
@@ -269,6 +272,27 @@ app.get('/api/ai/ping', async (req, res) => {
   } catch (e) {
     res.json({ ok: false, error: e.message || String(e) });
   }
+}
+
+// GET：兼容旧前端，用服务端已保存的配置
+app.get('/api/ai/ping', async (req, res) => {
+  const c = readAiConfig();
+  if (!c.enabled) {
+    return res.status(400).json({ ok: false, error: 'AI 未启用，请先保存配置并勾选「启用自定义 AI」' });
+  }
+  await doAiPing(c, res);
+});
+
+// POST：用请求里带的临时配置测试，留空的字段回退到已保存配置。
+// 这样在设置页填完就能点「测试连接」，不必先保存。
+app.post('/api/ai/ping', async (req, res) => {
+  const b = req.body || {};
+  const saved = readAiConfig();
+  await doAiPing({
+    baseUrl: b.baseUrl || saved.baseUrl,
+    apiKey: b.apiKey || saved.apiKey,
+    model: b.model || saved.model
+  }, res);
 });
 
 app.post('/api/books/upload', function(req, res) {

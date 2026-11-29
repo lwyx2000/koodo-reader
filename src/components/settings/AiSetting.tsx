@@ -72,14 +72,20 @@ export default class AiSetting extends React.Component<{}, State> {
   };
 
   handleTest = async () => {
+    const { baseUrl, apiKey, model, apiKeyMasked } = this.state;
+    if (!baseUrl || !model || (!apiKey && !apiKeyMasked)) {
+      toast.error("请先填写接口地址、模型和密钥（已保存时密钥可留空）");
+      return;
+    }
     this.setState({ testing: true });
     try {
-      const r = await pingLocalAi();
+      // 直接测表单里的值，不必先点「保存配置」
+      const r = await pingLocalAi({ baseUrl, apiKey, model });
       this.setState({ testing: false });
       if (r.ok) {
         toast.success("AI 接口连通");
       } else {
-        toast.error(r.detail || r.error || "连接失败");
+        toast.error(r.error || r.detail || "连接失败");
       }
     } catch (e) {
       this.setState({ testing: false });
