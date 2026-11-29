@@ -50,6 +50,22 @@ const pageInfo = ref({ page: 0, total: 0 })
 // 文件已读到本机、只是渲染失败，可以「从头打开」
 const restartable = ref(false)
 
+// AI 助手：直接复用 PC 设置页保存的那份配置
+const ai = ref({ ready: false, hint: '正在读取 PC 端 AI 配置…' })
+const aiQuestion = ref('')
+const aiAnswer = ref('')
+const aiBusy = ref(false)
+const aiError = ref('')
+const aiThread = ref([])
+let aiController = null
+const aiQuick = [
+  { key: 'summary', label: '总结本章', prompt: '请用简洁的中文总结这段内容，分 3-5 点。' },
+  { key: 'explain', label: '解释这段话', prompt: '请解释这段文字的含义和背景，尽量通俗。' },
+  { key: 'vocab', label: '列出生词', prompt: '请列出这段文字中值得学习的词语，附简短释义。' },
+  { key: 'translate', label: '翻译成中文', prompt: '请把这段文字完整翻译成中文，保留原有段落。' },
+  { key: 'questions', label: '出思考题', prompt: '请根据这段内容出 3 道思考题，并给出参考思路。' }
+]
+
 const epubRef = ref(null)
 const pdfRef = ref(null)
 const scrollRef = ref(null)
@@ -231,6 +247,127 @@ function onTapZone() {
   chrome.value = !chrome.value
 }
 
+/** AI 面板打开时才去读配置，避免每次进阅读器都请求 */
+function toggleAiPanel() {
+  if (panel.value === 'ai') {
+    panel.value = ''
+    return
+  }
+  panel.value = 'ai'
+  loadAiConfig()
+}
+
+async function loadAiConfig() {
+  ai.value = { ready: false, hint: '正在读取 PC 端 AI 配置…' }
+  try {
+    const c = await api.aiConfig()
+    const ok = !!c.enabled && !!c.model
+    ai.value = {
+      ready: ok,
+      hint: ok
+        ? `已连接 · ${c.model}${c.apiKeyMasked ? ' · ' + c.apiKeyMasked : ''}`
+        : '电脑版还没填 AI 配置：先在电脑「我的 → 设置 → AI 服务」里保存接口、密钥和模型。'
+    }
+  } catch (e) {
+    ai.value = {
+      ready: false,
+      hint: '连不上 AI 代理，请确认手机和电脑在同一局域网，且电脑版服务正在运行。'
+    }
+  }
+}
+
+function activeReader() {
+  if (format.value === 'epub') return epubRef.value
+  if (format.value === 'pdf') return pdfRef.value
+  if (format.value === 'cbz') return cbzRef.value
+  return scrollRef.value
+}
+
+/** 只把当前页/章的文字发给模型，绝不整本上传 */
+async function getReaderContext() {
+  const target = activeReader()
+  let text = ''
+  if (target && target.getChapterText) {
+    try {
+      text = await target.getChapterText()
+    } catch (e) {
+      text = ''
+    }
+  }
+  if (!text && html.value) {
+    try {
+      const doc = new DOMParser().parseFromString(html.value, 'text/html')
+      text = (doc.body.textContent || '').replace(/\s+/g, ' ').trim()
+    } catch (e) {
+      text = ''
+    }
+  }
+  return String(text || '').slice(0, 8000)
+}
+
+async function askAI(question) {
+  const q = String(question || aiQuestion.value || '').trim()
+  if (!q || aiBusy.value) return
+  aiQuestion.value = ''
+  aiError.value = ''
+  if (!ai.value.ready) {
+    await loadAiConfig()
+    if (!ai.value.ready) {
+      aiError.value = ai.value.hint
+      return
+    }
+  }
+  aiBusy.value = true
+  aiAnswer.value = ''
+  aiController = new AbortController()
+  try {
+    const context = await getReaderContext()
+    const meta = '《' + (props.book.title || '未命名') + '》' + (props.book.author ? ' · ' + props.book.author : '')
+    const history = aiThread.value
+      .slice(-2)
+      .map((t) => '问：' + t.q + '\n答：' + String(t.a || '').slice(0, 500))
+      .join('\n\n')
+    const prompt = [
+      '书名：' + meta,
+      '当前进度：' + percentText.value,
+      context ? '当前页/章正文：\n' + context : '（当前页没有可提取的文字，请只根据书名回答）',
+      history ? '之前的问答：\n' + history : '',
+      '读者的问题：' + q
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const system =
+      '你是阅读 App 里的中文读书助手。只依据提供的正文回答，不要编造书中没有的内容；回答简洁清楚，用短段落或分点。'
+    await api.aiChat({
+      prompt,
+      system,
+      signal: aiController.signal,
+      onChunk: (s) => {
+        aiAnswer.value += s
+      }
+    })
+    aiThread.value.push({ q, a: aiAnswer.value })
+    if (aiThread.value.length > 4) aiThread.value.shift()
+  } catch (e) {
+    aiError.value = e && e.name === 'AbortError' ? '已停止' : (e && e.message) || 'AI 请求失败'
+  } finally {
+    aiBusy.value = false
+    aiController = null
+  }
+}
+
+function stopAI() {
+  if (aiController) aiController.abort()
+}
+
+function clearAI() {
+  if (aiController) aiController.abort()
+  aiAnswer.value = ''
+  aiQuestion.value = ''
+  aiError.value = ''
+  aiThread.value = []
+}
+
 function onKey(e) {
   if (e.key === 'Escape') {
     if (panel.value) panel.value = ''
@@ -261,7 +398,10 @@ watch(
 
 watch(
   () => props.book.id,
-  () => open()
+  () => {
+    clearAI()
+    open()
+  }
 )
 
 onMounted(() => {
@@ -274,6 +414,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   document.body.style.overflow = ''
   clearTimeout(saveTimer)
+  if (aiController) aiController.abort()
   persistPos()
   revokePages(pages.value)
 })
@@ -294,6 +435,12 @@ onBeforeUnmount(() => {
       <button v-if="toc.length" class="rd-icon" :class="{ on: panel === 'toc' }" @click="panel = panel === 'toc' ? '' : 'toc'" aria-label="目录">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+        </svg>
+      </button>
+      <button class="rd-icon" :class="{ on: panel === 'ai' }" @click="toggleAiPanel" aria-label="AI 读书助手">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l1.7 4.5L18 9l-4.3 1.5L12 15l-1.7-4.5L6 9l4.3-1.5L12 3z" />
+          <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z" />
         </svg>
       </button>
       <button class="rd-icon" :class="{ on: panel === 'settings' }" @click="panel = panel === 'settings' ? '' : 'settings'" aria-label="阅读设置">
@@ -408,6 +555,36 @@ onBeforeUnmount(() => {
           >
             {{ item.label }}
           </button>
+        </div>
+      </aside>
+    </transition>
+
+    <transition name="rd-slide">
+      <aside v-if="panel === 'ai'" class="rd-drawer rd-ai">
+        <div class="rd-drawer-head">
+          <b>AI 读书助手</b>
+          <button class="rd-icon sm" @click="panel = ''" aria-label="关闭">×</button>
+        </div>
+        <p class="rd-ai-status" :class="{ on: ai.ready }">{{ ai.hint }}</p>
+        <div class="rd-ai-quick">
+          <button v-for="q in aiQuick" :key="q.key" :disabled="aiBusy" @click="askAI(q.prompt)">
+            {{ q.label }}
+          </button>
+        </div>
+        <div class="rd-ai-stream">
+          <div v-if="!aiAnswer && !aiBusy && !aiError" class="rd-ai-empty">
+            选一个快捷指令，或直接问关于这一页的问题。
+          </div>
+          <div v-else class="rd-ai-answer">{{ aiAnswer }}<span v-if="aiBusy" class="rd-ai-caret">▍</span></div>
+          <p v-if="aiError" class="rd-ai-error">{{ aiError }}</p>
+        </div>
+        <div class="rd-ai-input">
+          <textarea v-model="aiQuestion" rows="2" placeholder="问问这一页…" @keydown.enter.exact.prevent="askAI()"></textarea>
+          <div class="rd-ai-actions">
+            <button class="rd-btn ghost" :disabled="!aiBusy" @click="stopAI">停止</button>
+            <button class="rd-btn primary" :disabled="aiBusy || !aiQuestion.trim()" @click="askAI()">发送</button>
+            <button class="rd-btn ghost" @click="clearAI">清空</button>
+          </div>
         </div>
       </aside>
     </transition>

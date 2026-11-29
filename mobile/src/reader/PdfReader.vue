@@ -245,7 +245,25 @@ onBeforeUnmount(() => {
   doc = null
 })
 
+/** 给 AI 助手用：只取当前页的文字层 */
+async function getChapterText() {
+  if (!doc) return ''
+  try {
+    const page = await doc.getPage(current.value)
+    const tc = await page.getTextContent()
+    return tc.items
+      .map((item) => item.str || '')
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 20000)
+  } catch (e) {
+    return ''
+  }
+}
+
 defineExpose({
+  getChapterText,
   next: () => scrollByView(1),
   prev: () => scrollByView(-1),
   scrollBy: scrollByView,

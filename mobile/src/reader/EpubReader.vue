@@ -285,7 +285,25 @@ onBeforeUnmount(() => {
   book = null
 })
 
+/** 给 AI 助手用：取当前排版的正文，不整本上传 */
+function getChapterText() {
+  if (!host.value) return ''
+  const frames = Array.from(host.value.querySelectorAll('iframe'))
+  const parts = frames
+    .map((f) => {
+      try {
+        const body = f.contentDocument && f.contentDocument.body
+        return ((body && (body.innerText || body.textContent)) || '').replace(/\s+/g, ' ').trim()
+      } catch (e) {
+        return ''
+      }
+    })
+    .filter(Boolean)
+  return Array.from(new Set(parts)).join('\n').slice(0, 20000)
+}
+
 defineExpose({
+  getChapterText,
   next: () => rendition && rendition.next(),
   prev: () => rendition && rendition.prev(),
   goTo: (href) => {

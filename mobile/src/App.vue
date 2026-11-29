@@ -46,6 +46,8 @@ const filterStatus = ref('')
 const filterTag = ref('')
 
 const scroller = ref(null)
+const navEl = ref(null)
+let navObserver = null
 const pullHeight = ref(0)
 const pullReady = computed(() => pullHeight.value >= 58)
 
@@ -378,6 +380,13 @@ function onEdgeEnd() {
   edgeStart = null
 }
 
+/** 量出底部导航真实高度，内容留白跟着它走，不再固定 88px */
+function measureNav() {
+  if (!navEl.value) return
+  const h = Math.ceil(navEl.value.getBoundingClientRect().height)
+  if (h > 0) document.documentElement.style.setProperty('--navh', h + 'px')
+}
+
 /* ---------- 自动同步 ---------- */
 let syncTimer = null
 
@@ -398,6 +407,14 @@ onMounted(async () => {
   const info = await checkUpdate()
   if (info) updateInfo.value = info
 
+  measureNav()
+  if (navEl.value && window.ResizeObserver) {
+    navObserver = new ResizeObserver(measureNav)
+    navObserver.observe(navEl.value)
+  } else {
+    window.addEventListener('resize', measureNav)
+  }
+
   const el = scroller.value
   if (el) {
     el.addEventListener('touchstart', onTouchStart, { passive: true })
@@ -414,6 +431,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (syncTimer) clearInterval(syncTimer)
+  if (navObserver) navObserver.disconnect()
+  else window.removeEventListener('resize', measureNav)
   document.removeEventListener('touchstart', onEdgeStart)
   document.removeEventListener('touchmove', onEdgeMove)
   document.removeEventListener('touchend', onEdgeEnd)
@@ -580,7 +599,7 @@ onBeforeUnmount(() => {
       </template>
     </main>
 
-    <nav>
+    <nav ref="navEl">
       <button
         v-for="tab in tabs"
         :key="tab.key"

@@ -60,6 +60,10 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  getChapterText: () =>
+    scroller.value
+      ? (scroller.value.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 20000)
+      : '',
   scrollBy: (dir) => {
     if (!scroller.value) return
     scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.9, behavior: 'smooth' })

@@ -439,7 +439,8 @@ header h1,
   flex: 1;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 16px 16px calc(88px + var(--sab, env(safe-area-inset-bottom, 0px)));
+  /* 导航高度由 App.vue 实测写入 --navh，避免固定 88px 留下一条空白 */
+  padding: 16px 16px calc(var(--navh, 74px) + 10px);
 }
 
 .content.no-pad-top {
@@ -895,19 +896,19 @@ h3:first-child {
 nav {
   position: fixed;
   bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  /* 不用 translateX 居中、不用 backdrop-filter：安卓 WebView 滚动时这两个组合会让固定导航闪没 */
+  left: 0;
+  right: 0;
+  margin: 0 auto;
   width: 100%;
   max-width: 560px;
   min-height: 62px;
   padding: 6px 10px calc(6px + var(--sab, env(safe-area-inset-bottom, 0px)));
-  background: var(--chrome);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: var(--surface);
   border-top: 1px solid var(--line);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  z-index: 40;
+  z-index: 50;
 }
 
 nav button {

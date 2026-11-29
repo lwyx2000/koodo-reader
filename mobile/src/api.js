@@ -7,6 +7,18 @@ export function setBase(value) {
   localStorage.setItem('booklib.apiBase', value.replace(/\/$/, ''))
 }
 
+/** AI 走 PC 端已有的代理（同一台机器的 8101 端口），配置只在 PC 设置页填一次 */
+export function getAiBase() {
+  const custom = localStorage.getItem('booklib.aiBase')
+  if (custom) return custom.replace(/\/$/, '')
+  try {
+    const u = new URL(getBase())
+    return u.protocol + '//' + u.hostname + ':8101'
+  } catch (e) {
+    return 'http://192.168.3.53:8101'
+  }
+}
+
 async function request(path, options = {}, timeoutMs = 15000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -75,5 +87,62 @@ export const api = {
   fileUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename),
   downloadUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename) + '?download=1',
   apkUrl: (filename) => getBase() + '/download/' + encodeURIComponent(filename || 'book-library-debug.apk'),
-  coverUrl: (path) => (path && path.startsWith('/api/') ? getBase() + path : path || '')
+  coverUrl: (path) => (path && path.startsWith('/api/') ? getBase() + path : path || ''),
+  /** PC 端保存的 AI 配置（只返回脱敏 key） */
+  aiConfig: async () => {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 6000)
+    try {
+      const res = await fetch(getAiBase() + '/api/ai/config', { signal: ctrl.signal })
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      return await res.json()
+    } finally {
+      clearTimeout(timer)
+    }
+  },
+  /** 流式问答：onChunk 增量文字，onDone 结束；signal 可中止 */
+  aiChat: async ({ prompt, system, onChunk, onDone, signal }) => {
+    const res = await fetch(getAiBase() + '/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, system, stream: true }),
+      signal
+    })
+    if (!res.ok) {
+      let msg = 'AI 请求失败（HTTP ' + res.status + '）'
+      try {
+        const j = await res.json()
+        msg = j.error || msg
+      } catch (e) { /* ignore */ }
+      throw new Error(msg)
+    }
+    if (!res.body) throw new Error('浏览器不支持流式读取')
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    let finished = false
+    const handleLine = (raw) => {
+      const line = raw.trim()
+      if (!line.startsWith('data:')) return
+      const data = line.slice(5).trim()
+      if (!data || data === '[DONE]') return
+      try {
+        const obj = JSON.parse(data)
+        if (obj.done) finished = true
+        else if (obj.text) onChunk(obj.text)
+      } catch (e) { /* ignore malformed chunk */ }
+    }
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      let idx
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        handleLine(buf.slice(0, idx))
+        buf = buf.slice(idx + 1)
+      }
+    }
+    if (buf.trim()) handleLine(buf)
+    if (!finished && onDone) onDone()
+  }
 }
