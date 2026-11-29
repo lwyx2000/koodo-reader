@@ -64,6 +64,12 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
     };
     this.lock = false;
   }
+  // EPUB 用 CSS 分栏分页时，图片会被压成一整页高，导致「一行字一页、一张图一页」。
+  // 统一强制走连续滚动，让文字和图片自然混排；其余格式仍尊重用户的阅读模式设置。
+  getReaderMode = () => {
+    const format = String((this.props.currentBook && this.props.currentBook.format) || "").toUpperCase();
+    return format === "EPUB" ? "scroll" : this.props.readerMode;
+  };
   UNSAFE_componentWillMount() {
     this.props.handleFetchBookmarks();
     this.props.handleFetchNotes();
@@ -76,7 +82,7 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
     //make sure page width is always 12 times, section = Math.floor(element.clientWidth / 12), or text will be blocked
     this.setState(
       getPageWidth(
-        this.props.readerMode,
+        this.getReaderMode(),
         this.state.scale,
         this.state.margin,
         this.props.isNavLocked
@@ -177,7 +183,7 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       let rendition = BookHelper.getRendtion(
         result,
         isCacheExsit ? "CACHE" : format,
-        this.props.readerMode,
+        this.getReaderMode(),
         this.props.currentBook.charset,
         ConfigService.getReaderConfig("isSliding") === "yes" ? "sliding" : "",
         ConfigService.getReaderConfig("convertChinese"),
@@ -198,7 +204,7 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
     HtmlMouseEvent(
       rendition,
       this.props.currentBook.key,
-      this.props.readerMode
+      this.getReaderMode()
     );
     let chapters = rendition.getChapter();
     let chapterDocs = rendition.getChapterDoc();
@@ -403,13 +409,13 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
         )}
         <div
           className={
-            this.props.readerMode === "scroll"
+            this.getReaderMode() === "scroll"
               ? "html-viewer-page scrolling-html-viewer-page"
               : "html-viewer-page"
           }
           id="page-area"
           style={
-            this.props.readerMode === "scroll" &&
+            this.getReaderMode() === "scroll" &&
             document.body.clientWidth >= 570
               ? {
                   // marginLeft: this.state.pageOffset,

@@ -1,12 +1,10 @@
 {
   "name": "shijuan-mobile",
-  "version": "1.5.9",
-  "androidVersionCode": 15,
+  "version": "1.5.10",
+  "androidVersionCode": 16,
   "androidReleaseNotes": [
-    "扫码查书改多源并发：OpenLibrary、showapi、豆瓣同时查，通常 0.3~1.5 秒出结果，不再卡到超时",
-    "中文书优先走 showapi，书名/作者/出版社/简介/封面一次拿全，扫码后直接看到封面",
-    "查询失败会说明原因（哪个数据源超时或跳过），方便判断是网络还是查无此书",
-    "书库里已有的书扫到条码仍直接提示重复，不会重复入库"
+    "阅读页点击屏幕不再翻页，避免误触；翻页统一为左右滑动，点中间照常唤出/隐藏工具栏",
+    "EPUB、PDF、TXT 的翻页手感保持一致"
   ],
   "private": true,
   "type": "module",

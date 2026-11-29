@@ -207,6 +207,7 @@ function bindTaps(contents) {
   let x0 = 0
   let y0 = 0
   let moved = false
+  let suppressClick = false
   doc.addEventListener(
     'touchstart',
     (e) => {
@@ -214,6 +215,7 @@ function bindTaps(contents) {
       x0 = t.clientX
       y0 = t.clientY
       moved = false
+      suppressClick = false
     },
     { passive: true }
   )
@@ -232,19 +234,23 @@ function bindTaps(contents) {
       const dx = t.clientX - x0
       const dy = t.clientY - y0
       if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        suppressClick = true
+        setTimeout(() => { suppressClick = false }, 400)
         pageBy(dx < 0 ? 1 : -1)
       }
     },
     { passive: true }
   )
+  // 左右翻页只认滑动，点击统一只切工具栏；滑动后浏览器补发的 click 要吞掉，
+  // 否则滑一下会顺手把工具栏也切出来。
   doc.addEventListener('click', (e) => {
+    if (suppressClick) {
+      suppressClick = false
+      return
+    }
     const tag = (e.target && e.target.tagName) || ''
     if (tag === 'A') return
-    const w = doc.documentElement.clientWidth || 1
-    const x = e.clientX / w
-    if (x < 0.28) pageBy(-1)
-    else if (x > 0.72) pageBy(1)
-    else emit('toggle')
+    emit('toggle')
   })
 }
 
