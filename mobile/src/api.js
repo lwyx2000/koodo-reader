@@ -44,7 +44,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ changes, since })
     }),
-  lookupIsbn: (isbn) => request('/api/isbn/' + encodeURIComponent(isbn), {}, 40000),
+  lookupIsbn: (isbn) => request('/api/isbn/' + encodeURIComponent(isbn), {}, 30000),
   progress: (since) =>
     request('/api/progress' + (since ? '?since=' + encodeURIComponent(since) : ''), {}, 10000),
   pushProgress: (items) =>

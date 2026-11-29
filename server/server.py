@@ -9,7 +9,9 @@ import json
 import mimetypes
 import os
 import posixpath
+import queue
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -118,6 +120,13 @@ db.executescript(
         percentage REAL NOT NULL DEFAULT 0,
         location TEXT,
         updated_at TEXT NOT NULL
+    );
+    -- 第三方接口的每日调用量（showapi 每天 100 次，用完就跳过）
+    CREATE TABLE IF NOT EXISTS api_quota (
+        name TEXT NOT NULL,
+        day TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (name, day)
     );
     """
 )
@@ -515,10 +524,250 @@ h1{font-size:24px;margin:0 0 6px}.sub{color:#667085;margin-bottom:20px}
     )
 
 
+# ---- ISBN 元数据：多源查询 --------------------------------------------------
+# 顺序：OpenLibrary（isbnlib，无 key）→ showapi（中文书全，每天 100 次）
+#       → book-id-search（conanxin）→ 豆瓣。任一源命中即返回。
+#
+# 这台机器的容器访问 openlibrary.org / googleapis 是 Network is unreachable，
+# 而且要等 6~48 秒才报错（客户端就是这么超时的）。所以：
+#   1) 每个源单独限时，超时立刻换下一个；
+#   2) OpenLibrary 先做 1.5 秒连通性探测，结论缓存 15 分钟，
+#      不可达就直接跳过，不让每本书都白等；
+#   3) 整条链路有总预算，超出就不再尝试。
+def _load_showapi_key():
+    """showapi 的 appKey：优先环境变量，其次 META_DIR 下的 showapi.key。
+
+    仓库是公开的，密钥不能写进代码/compose；放在宿主机元数据目录里，
+    随 /meta 一起持久化，重建容器也不会丢。
+    """
+    key = os.environ.get("SHOWAPI_KEY", "").strip()
+    if key:
+        return key
+    path = os.environ.get("SHOWAPI_KEY_FILE") or os.path.join(META_DIR, "showapi.key")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+SHOWAPI_KEY = _load_showapi_key()
+SHOWAPI_URL = "https://route.showapi.com/1626-1"
+SHOWAPI_TIMEOUT = float(os.environ.get("SHOWAPI_TIMEOUT", "6"))
+SHOWAPI_DAILY_LIMIT = int(os.environ.get("SHOWAPI_DAILY_LIMIT", "95"))
+OPENLIB_TIMEOUT = float(os.environ.get("OPENLIB_TIMEOUT", "2.5"))
+OPENLIB_PROBE_SECONDS = float(os.environ.get("OPENLIB_PROBE_SECONDS", "1.5"))
+OPENLIB_PROBE_TTL = 900
+ISBN_BUDGET_SECONDS = float(os.environ.get("ISBN_BUDGET_SECONDS", "26"))
+
+try:  # isbnlib 只是 OpenLibrary 的封装，装不上时下面有等价的 HTTP 实现
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        import isbnlib  # type: ignore
+
+    ISBNLIB_READY = True
+except Exception:  # pragma: no cover - 依赖缺失时走原生 HTTP
+    isbnlib = None
+    ISBNLIB_READY = False
+
+_openlib_probe = {"ok": None, "at": 0.0}
+_openlib_lock = threading.Lock()
+
+
+class SourceSkipped(Exception):
+    """该源这次不参与（不可达/配额用完），不算失败。"""
+
+
+def log_isbn(msg):
+    print("[isbn] " + msg, flush=True)
+
+
+def call_with_timeout(fn, seconds, label="request"):
+    """跑一个可能自己不带超时的第三方调用（isbnlib 就是这种）。"""
+    box = {}
+
+    def runner():
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 - 原样抛给调用方分类
+            box["error"] = e
+
+    th = threading.Thread(target=runner, daemon=True)
+    th.start()
+    th.join(seconds)
+    if th.is_alive():
+        raise TimeoutError("%s 超过 %.1f 秒未返回" % (label, seconds))
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def openlibrary_reachable():
+    """探测 openlibrary.org:443，结果缓存 15 分钟（不可达时不必每本书都等）。"""
+    now = time.time()
+    with _openlib_lock:
+        if _openlib_probe["ok"] is not None and now - _openlib_probe["at"] < OPENLIB_PROBE_TTL:
+            return _openlib_probe["ok"]
+    ok = False
+    try:
+        sock = socket.create_connection(("openlibrary.org", 443), timeout=OPENLIB_PROBE_SECONDS)
+        sock.close()
+        ok = True
+    except Exception:
+        ok = False
+    with _openlib_lock:
+        _openlib_probe["ok"] = ok
+        _openlib_probe["at"] = now
+    if not ok:
+        log_isbn("openlibrary.org 不可达，%d 秒内跳过该源" % OPENLIB_PROBE_TTL)
+    return ok
+
+
+def save_remote_cover(isbn, url, timeout=8, referer=None):
+    """下载封面到 COVER_DIR，返回 /api/covers/xxx 或 None。"""
+    if not url:
+        return None
+    raw = fetch_text(url, timeout=timeout, referer=referer)
+    if not raw or len(raw) < 800:  # 豆瓣/OL 的 1px 占位图
+        return None
+    ext = "jpg"
+    low = url.lower()
+    for cand in ("png", "webp", "gif", "jpeg", "jpg"):
+        if "." + cand in low:
+            ext = cand
+            break
+    if ext == "jpeg":
+        ext = "jpg"
+    name = "%s.%s" % (isbn, ext)
+    with open(os.path.join(COVER_DIR, name), "wb") as f:
+        f.write(raw)
+    return "/api/covers/" + name
+
+
+def lookup_openlibrary(isbn):
+    """OpenLibrary：优先 isbnlib（用户指定），装不上就用等价的 HTTP 接口。"""
+    if not openlibrary_reachable():
+        raise SourceSkipped("openlibrary.org 网络不可达（已跳过）")
+
+    result = {"isbn": isbn, "source": "openlibrary", "summary": None, "cover_url": None}
+    if ISBNLIB_READY:
+        meta = call_with_timeout(lambda: isbnlib.meta(isbn, service="openl"),
+                                 OPENLIB_TIMEOUT, "isbnlib/openlibrary")
+        if not meta:
+            return None
+        authors = meta.get("Authors") or []
+        result["title"] = meta.get("Title")
+        result["author"] = "、".join(authors) if authors else None
+        result["publisher"] = meta.get("Publisher")
+        year = str(meta.get("Year") or "")
+        result["year"] = int(year) if year.isdigit() else None
+    else:
+        url = ("https://openlibrary.org/api/books?bibkeys=ISBN:%s&format=json&jscmd=data"
+               % urllib.parse.quote(isbn))
+        data = call_with_timeout(
+            lambda: json.loads(fetch_text(url, timeout=OPENLIB_TIMEOUT).decode("utf-8", "ignore")),
+            OPENLIB_TIMEOUT, "openlibrary api")
+        item = (data or {}).get("ISBN:" + isbn) or {}
+        if not item:
+            return None
+        authors = [a.get("name") for a in item.get("authors") or [] if a.get("name")]
+        result["title"] = item.get("title")
+        result["author"] = "、".join(authors) if authors else None
+        result["publisher"] = "、".join(p.get("name") for p in item.get("publishers") or [] if p.get("name")) or None
+        date = str(item.get("publish_date") or "")
+        ym = re.search(r"(19|20)\d{2}", date)
+        result["year"] = int(ym.group(0)) if ym else None
+        result["pages"] = item.get("number_of_pages")
+
+    try:
+        result["cover_url"] = save_remote_cover(
+            isbn, "https://covers.openlibrary.org/b/isbn/%s-L.jpg" % isbn, timeout=OPENLIB_TIMEOUT)
+    except Exception:
+        result["cover_url"] = None
+    return result if result.get("title") else None
+
+
+def showapi_quota_left():
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with DB_LOCK:
+        row = db.execute("SELECT count FROM api_quota WHERE name='showapi' AND day=?", (day,)).fetchone()
+    used = row["count"] if row else 0
+    return max(0, SHOWAPI_DAILY_LIMIT - used)
+
+
+def showapi_quota_add(n=1):
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with DB_LOCK:
+        db.execute(
+            "INSERT INTO api_quota(name,day,count) VALUES('showapi',?,?) "
+            "ON CONFLICT(name,day) DO UPDATE SET count=count+?",
+            (day, n, n),
+        )
+        db.commit()
+
+
+def lookup_showapi(isbn):
+    """showapi ISBN 查询（每天 100 次），中文书命中率高，封面也直接给。"""
+    global SHOWAPI_KEY
+    if not SHOWAPI_KEY:  # key 文件可能在进程启动之后才放进去
+        SHOWAPI_KEY = _load_showapi_key()
+    if not SHOWAPI_KEY:
+        raise SourceSkipped("未配置 SHOWAPI_KEY")
+    left = showapi_quota_left()
+    if left <= 0:
+        raise SourceSkipped("showapi 今日配额已用完（%d 次）" % SHOWAPI_DAILY_LIMIT)
+    showapi_quota_add(1)
+
+    qs = urllib.parse.urlencode({"appKey": SHOWAPI_KEY, "isbn": isbn})
+    data = json.loads(fetch_text(SHOWAPI_URL + "?" + qs, timeout=SHOWAPI_TIMEOUT).decode("utf-8", "ignore"))
+    # 注意：ret_code 成功时就是 0，不能用 `x or 默认值`（0 是假值，会被当成缺失）
+    code = data.get("showapi_res_code")
+    if code is None or int(str(code)) != 0:
+        raise RuntimeError("showapi 返回错误：%s %s" % (
+            data.get("showapi_res_error") or "unknown",
+            json.dumps(data.get("showapi_res_body"), ensure_ascii=False)[:200]))
+    body = data.get("showapi_res_body") or {}
+    ret = body.get("ret_code")
+    if ret is None or int(str(ret)) != 0:
+        # ret_code 非 0 既可能是「没有这本书」，也可能是限流/服务异常，
+        # 统一当错误记录下来，别伪装成查无此书。
+        raise RuntimeError("showapi 未命中：ret_code=%s %s" % (
+            ret, json.dumps(body, ensure_ascii=False)[:160]))
+    d = body.get("data") or {}
+    if not d.get("title"):
+        return None
+    # showapi 偶尔会对无效 ISBN 做模糊匹配，返回别的书，核对一下
+    echoed = clean_isbn(d.get("isbn"))
+    if echoed and echoed != isbn:
+        log_isbn("%s showapi 返回的是另一本书（%s），丢弃" % (isbn, echoed))
+        return None
+
+    result = {
+        "isbn": isbn,
+        "source": "showapi",
+        "title": d.get("title"),
+        "author": d.get("author"),
+        "publisher": d.get("publisher"),
+        "summary": (d.get("gist") or "").strip() or None,
+        "cover_url": None,
+    }
+    ym = re.search(r"(19|20)\d{2}", str(d.get("pubdate") or ""))
+    result["year"] = int(ym.group(0)) if ym else None
+    pages = re.sub(r"[^0-9]", "", str(d.get("page") or ""))
+    result["pages"] = int(pages) if pages else None
+    try:
+        result["cover_url"] = save_remote_cover(isbn, d.get("img"), timeout=8)
+    except Exception as e:
+        log_isbn("%s showapi 封面下载失败：%s" % (isbn, e))
+    return result
+
+
 def lookup_public_isbn(isbn):
     """GitHub 开源项目 conanxin/book-id-search 的公开检索接口，免费无 key。只接受精确 ISBN 命中。"""
     url = "https://books.conanxin.com/api/search?q=" + urllib.parse.quote(isbn)
-    data = json.loads(fetch_text(url, timeout=10).decode("utf-8", "ignore"))
+    data = json.loads(fetch_text(url, timeout=5).decode("utf-8", "ignore"))
     for item in data.get("items", []):
         match = item.get("match") or {}
         if str(item.get("isbn") or "") == isbn and match.get("type") == "exact_isbn":
@@ -538,7 +787,7 @@ def lookup_public_isbn(isbn):
 
 def lookup_douban(isbn):
     """豆瓣 ISBN 页面兜底，解析 JSON-LD / og meta / #info。接口非官方，失败时返回 None。"""
-    html = fetch_text("https://book.douban.com/isbn/" + isbn, timeout=12).decode("utf-8", "ignore")
+    html = fetch_text("https://book.douban.com/isbn/" + isbn, timeout=8).decode("utf-8", "ignore")
     result = {"isbn": isbn, "source": "douban"}
 
     m = re.search(r'property="og:title"\s+content="([^"]+)"', html)
@@ -558,6 +807,11 @@ def lookup_douban(isbn):
     info = re.search(r'<div id="info"(.*?)</div>', html, re.S)
     if info:
         s = info.group(1)
+        # 豆瓣对不存在的 ISBN 也会返回一个页面（有时是别的书），必须核对页面上的 ISBN
+        m_isbn = re.search(r'<span class="pl">ISBN:</span>\s*([0-9Xx-]+)', s)
+        if m_isbn and clean_isbn(m_isbn.group(1)) != isbn:
+            log_isbn("%s 豆瓣返回的是另一本书（页面 ISBN %s），丢弃" % (isbn, clean_isbn(m_isbn.group(1))))
+            return None
         patterns = {
             "publisher": r'<span class="pl">出版社:</span>\s*<a[^>]*>([^<]+)',
             "pubdate": r'<span class="pl">出版时间:</span>\s*([^<]+)',
@@ -580,16 +834,101 @@ def lookup_douban(isbn):
 
     m = re.search(r'property="og:image"\s+content="([^"]+)"', html)
     if m and "book-default" not in m.group(1):
-        cover_remote = m.group(1)
         try:
-            raw = fetch_text(cover_remote, timeout=10, referer="https://book.douban.com/")
-            cover_name = isbn + ".jpg"
-            with open(os.path.join(COVER_DIR, cover_name), "wb") as f:
-                f.write(raw)
-            result["cover_url"] = "/api/covers/" + cover_name
-        except Exception:
+            result["cover_url"] = save_remote_cover(
+                isbn, m.group(1), timeout=8, referer="https://book.douban.com/")
+        except Exception as e:
+            log_isbn("%s 豆瓣封面下载失败：%s" % (isbn, e))
             result["cover_url"] = None
+    if not result.get("title") or "页面不存在" in html[:4000]:
+        return None
     return result
+
+
+# 第一轮：能给出封面的源（openlibrary / showapi / 豆瓣）。
+# book-id-search 只有文字信息、没有图，放最后一轮兜底，免得它抢答出无封面的结果。
+ISBN_SOURCES = (
+    ("openlibrary", lookup_openlibrary),
+    ("showapi", lookup_showapi),
+    ("douban", lookup_douban),
+)
+ISBN_FALLBACK_SOURCES = (
+    ("book-id-search", lookup_public_isbn),
+)
+
+
+def _looks_like_timeout(err):
+    text = ("%s %s" % (type(err).__name__, err)).lower()
+    return "timeout" in text or "timed out" in text
+
+
+def _run_isbn_source(name, fn, isbn, out):
+    """一个数据源的执行体：把结果或错误塞进队列，绝不让异常逃出线程。"""
+    t0 = time.time()
+    try:
+        meta = fn(isbn)
+        ms = int((time.time() - t0) * 1000)
+        if meta and meta.get("title"):
+            log_isbn("%s %s ok %dms" % (isbn, name, ms))
+            out.put((name, ms, meta, "ok", None))
+        else:
+            out.put((name, ms, None, "empty", "没有这本书"))
+    except SourceSkipped as e:
+        out.put((name, int((time.time() - t0) * 1000), None, "skipped", str(e)))
+    except Exception as e:  # noqa: BLE001
+        ms = int((time.time() - t0) * 1000)
+        status = "timeout" if _looks_like_timeout(e) else "error"
+        log_isbn("%s %s %s %dms %s" % (isbn, name, status, ms, e))
+        out.put((name, ms, None, status, "%s: %s" % (type(e).__name__, e)))
+
+
+def race_isbn_sources(isbn, sources=None, budget=ISBN_BUDGET_SECONDS):
+    """并发查询一组源，先到先得；首个源（openlibrary）有 N 秒优先窗口。
+
+    串行等待会叠加各源超时（容器里 openlibrary 要 6 秒才报不可达，再加上原
+    conanxin 接口抖动就是 15 秒以上），并发后正常情况下 0.2~1.5 秒出结果。
+    openlibrary 的优先窗口只在「它还可达」时有意义：已知不可达就直接跳过等待。
+    """
+    sources = tuple(sources or ISBN_SOURCES)
+    out = queue.Queue()
+    for name, fn in sources:
+        threading.Thread(target=_run_isbn_source, args=(name, fn, isbn, out), daemon=True).start()
+
+    priority = sources[0][0]
+    with _openlib_lock:
+        known_down = _openlib_probe["ok"] is False
+    window = 0.0 if known_down else float(os.environ.get("ISBN_PRIORITY_WINDOW", "0.6"))
+
+    start = time.time()
+    attempts = []
+    best = None
+    pending = len(sources)
+    while pending > 0:
+        left = budget - (time.time() - start)
+        if left <= 0:
+            attempts.append({
+                "source": "budget", "status": "skipped", "ms": 0,
+                "error": "这轮已用 %.1f 秒，超出预算" % budget,
+            })
+            break
+        try:
+            name, ms, meta, status, error = out.get(timeout=min(0.2, left))
+        except queue.Empty:
+            # 已经有结果：优先窗口过了就收工，不陪慢的源耗时间
+            if best is not None and time.time() - start >= window:
+                break
+            continue
+        pending -= 1
+        if status == "ok":
+            attempts.append({"source": name, "status": "ok", "ms": ms})
+            if best is None:
+                best = meta
+            if name == priority or time.time() - start >= window:
+                break
+        else:
+            attempts.append({"source": name, "status": status, "ms": ms, "error": error})
+
+    return best, attempts, int((time.time() - start) * 1000)
 
 
 def get_isbn_meta(isbn):
@@ -601,24 +940,42 @@ def get_isbn_meta(isbn):
     if row:
         d = json.loads(row["data"])
         d["cached"] = True
+        d["attempts"] = [{"source": d.get("source") or "cache", "status": "cached", "ms": 0}]
         return d
 
-    meta = None
-    errors = []
-    for fn in (lookup_public_isbn, lookup_douban):
-        try:
-            meta = fn(isbn)
-            if meta and meta.get("title"):
-                break
-        except Exception as e:
-            errors.append(str(e))
-            meta = None
+    started_all = time.time()
+    meta, attempts, _ = race_isbn_sources(isbn)
     if not meta:
-        return {"error": "not found", "isbn": isbn, "detail": "; ".join(errors)[:300]}
+        left = ISBN_BUDGET_SECONDS - (time.time() - started_all)
+        if left > 1.0:
+            meta, more, _ = race_isbn_sources(
+                isbn, ISBN_FALLBACK_SOURCES, budget=left)
+            attempts.extend(more)
+    total_ms = int((time.time() - started_all) * 1000)
+    detail_text = " | ".join(
+        "%s %s%s" % (a["source"], a["status"], (": " + str(a["error"])) if a.get("error") else "")
+        for a in attempts
+    )
+
+    if not meta:
+        tried_result = any(a["status"] in ("ok", "empty") for a in attempts)
+        timed_out = any(a["status"] == "timeout" for a in attempts)
+        reason = "timeout" if (timed_out and not tried_result) else "not found"
+        log_isbn("%s 全部数据源未命中 %dms（%s）:: %s" % (isbn, total_ms, reason, detail_text))
+        return {
+            "error": reason,
+            "isbn": isbn,
+            "detail": detail_text,
+            "attempts": attempts,
+            "elapsed_ms": total_ms,
+        }
 
     meta["isbn"] = isbn
     meta["fetched_at"] = now_iso()
     meta["cached"] = False
+    meta["attempts"] = attempts
+    meta["elapsed_ms"] = total_ms
+    log_isbn("%s 命中 %s %dms :: %s" % (isbn, meta.get("source"), total_ms, detail_text))
     with DB_LOCK:
         db.execute(
             "INSERT OR REPLACE INTO isbn_cache(isbn,data,fetched_at) VALUES(?,?,?)",

@@ -26,6 +26,32 @@ function normIsbn(v) {
   return String(v || '').replace(/[^0-9Xx]/g, '').toUpperCase()
 }
 
+/** 服务端会带回每个数据源的耗时与状态，失败时给一句能看懂的说明 */
+const SOURCE_NAMES = {
+  openlibrary: 'OpenLibrary',
+  showapi: 'showapi',
+  douban: '豆瓣',
+  'book-id-search': '书库检索'
+}
+
+function isbnFailText(meta) {
+  const attempts = Array.isArray(meta && meta.attempts) ? meta.attempts : []
+  if (attempts.length) console.warn('[isbn] 查询明细', attempts)
+  const words = { timeout: '超时', skipped: '跳过', empty: '未命中', error: '出错', ok: '成功' }
+  const brief = attempts
+    .filter((a) => a.status !== 'ok')
+    .slice(0, 3)
+    .map((a) => `${SOURCE_NAMES[a.source] || a.source}${words[a.status] || a.status}`)
+    .join('、')
+  const suffix = brief ? `（${brief}）` : ''
+  if (meta && meta.error === 'timeout') return '查询超时：图书数据源没有及时返回，请手动填写书名' + suffix
+  if (meta && (meta.error === 'request' || meta.error === 'network')) {
+    return '查询失败：' + (meta.detail || '网络错误') + '，请手动填写书名'
+  }
+  if (brief) return '没查到图书信息' + suffix + '，请手动填写书名'
+  return '没查到图书信息，请手动填写书名'
+}
+
 /** 本机已有书目里找同一本：ISBN > 文件名 > 书名+大小 > 书名+作者 */
 function localDuplicate({ isbn, title, filename, filesize, type }) {
   const list = props.books || []
@@ -83,7 +109,7 @@ async function scan() {
 
     message.value = '正在查询图书信息…'
     let meta = {}
-    try { meta = await api.lookupIsbn(isbn) } catch (e) { meta = { error: e.message } }
+    try { meta = await api.lookupIsbn(isbn) } catch (e) { meta = { error: 'request', detail: e.message } }
     Object.assign(form, {
       title: meta.title || '',
       author: meta.author || '',
@@ -93,7 +119,7 @@ async function scan() {
       cover_url: meta.cover_url || '',
       summary: meta.summary || ''
     })
-    if (!form.title) message.value = '没查到图书信息，请手动填写书名'
+    if (!form.title) message.value = isbnFailText(meta)
     step.value = 'form'
   } finally {
     busy.value = false

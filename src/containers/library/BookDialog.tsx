@@ -37,6 +37,8 @@ export default function BookDialog({ type, book, onClose, onSaved }: Props) {
   });
   const [busy, setBusy] = useState(false);
   const [looking, setLooking] = useState(false);
+  // 按 ISBN 查到封面时先记下来，保存时一并写入
+  const [coverUrl, setCoverUrl] = useState<string | null>(book?.cover_url || null);
 
   const setField = (key: keyof typeof form, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -60,9 +62,16 @@ export default function BookDialog({ type, book, onClose, onSaved }: Props) {
           pages: meta.pages ? String(meta.pages) : prev.pages,
           summary: meta.summary || prev.summary,
         }));
-        toast.success("已获取图书信息");
+        if (meta.cover_url) setCoverUrl(meta.cover_url);
+        toast.success(meta.cover_url ? "已获取图书信息与封面" : "已获取图书信息");
       } else {
-        toast.error("没有查到这本书，可以手动填写");
+        const attempts = (meta as { attempts?: Array<{ source: string; status: string; error?: string }> }).attempts;
+        if (attempts && attempts.length) console.warn("[isbn] 查询明细", attempts);
+        if (meta && meta.error === "timeout") {
+          toast.error("查询超时：数据源未及时返回，请稍后重试或手动填写");
+        } else {
+          toast.error("没有查到这本书，可以手动填写");
+        }
       }
     } catch (e) {
       toast.error("查询失败，请检查网络或手动填写");
@@ -91,7 +100,7 @@ export default function BookDialog({ type, book, onClose, onSaved }: Props) {
       summary: form.summary.trim() || null,
       filename: book?.filename || null,
       filesize: book?.filesize || null,
-      cover_url: book?.cover_url || null,
+      cover_url: coverUrl || book?.cover_url || null,
       created_at: book?.created_at || now,
       updated_at: now,
       tags: book?.tags || [],
