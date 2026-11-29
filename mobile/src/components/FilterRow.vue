@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { effectiveStatus } from '../bookState'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -13,7 +14,8 @@ const STATUS_ORDER = ['在读', '想读', '已读', '未读过']
 const statusCounts = computed(() => {
   const map = {}
   for (const b of props.books) {
-    const key = (b.status || '').trim() || '未标记'
+    // 有进度但没手动标记的书也计入「在读」，不然筛选里会漏掉
+    const key = effectiveStatus(b) || '未标记'
     map[key] = (map[key] || 0) + 1
   }
   return map

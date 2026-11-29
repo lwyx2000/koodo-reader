@@ -84,6 +84,8 @@ export const api = {
       },
       15000
     ),
+  /** 撤销刚入库的书（服务端置 deleted） */
+  removeBook: (id) => request('/api/books/' + encodeURIComponent(id), { method: 'DELETE' }, 8000),
   fileUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename),
   downloadUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename) + '?download=1',
   apkUrl: (filename) => getBase() + '/download/' + encodeURIComponent(filename || 'book-library-debug.apk'),

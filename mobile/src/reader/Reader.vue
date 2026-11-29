@@ -26,7 +26,11 @@ const DEFAULT_SETTINGS = { fontSize: 18, lineHeight: 1.85, margin: 20, theme: 'p
 function loadSettings() {
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')
-    return { ...DEFAULT_SETTINGS, ...raw }
+    const appNight = document.documentElement.dataset.theme === 'night'
+    // 没在阅读器里单独挑过底色就跟着 App 的日间/夜间走，夜里点开书不会突然一片白；
+    // 只在阅读器设置里点过底色的，才一直用自己选的那个
+    const theme = raw.themeTouched ? raw.theme || 'paper' : appNight ? 'night' : 'paper'
+    return { ...DEFAULT_SETTINGS, ...raw, theme }
   } catch (e) {
     return { ...DEFAULT_SETTINGS }
   }
@@ -686,7 +690,7 @@ onBeforeUnmount(() => {
               v-for="t in themeOptions"
               :key="t.key"
               :class="['rd-theme', 't-' + t.key, { on: settings.theme === t.key }]"
-              @click="settings.theme = t.key"
+              @click="settings.theme = t.key; settings.themeTouched = true"
             >
               {{ t.label }}
             </button>

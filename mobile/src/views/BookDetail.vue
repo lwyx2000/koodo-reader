@@ -2,12 +2,15 @@
 import { reactive } from 'vue'
 import { api } from '../api'
 import { saveBook, deleteBook } from '../db'
+import { effectiveStatus } from '../bookState'
 
 const props = defineProps({ book: { type: Object, required: true } })
 const emit = defineEmits(['close', 'read'])
 
 const form = reactive({
   ...props.book,
+  // 有进度但没标状态的书，详情里也显示成「在读」，和书架保持一致
+  status: props.book.status || effectiveStatus(props.book),
   tagText: (props.book.tags || []).join('、')
 })
 

@@ -1,6 +1,7 @@
 mobile/node_modules/
 mobile/dist/
 mobile/dist.bak.*/
+mobile/dist-check/
 mobile/android/.gradle/
 mobile/android/app/build/
 mobile/android/local.properties

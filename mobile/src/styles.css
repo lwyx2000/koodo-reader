@@ -31,6 +31,32 @@
   --radius-lg: 20px;
   --chrome: rgba(250, 246, 237, 0.95);
   --glow: #fbf7ee;
+  /* 封面占位、绿色状态、提示条这些没法直接用纸色变量的地方，单独给一组 token，
+     夜间统一换成暗色，避免整页黑底里冒出几块亮斑 */
+  --cover-a: #e8dfcc;
+  --cover-b: #d8cbb2;
+  --cover-ph-a: #ece3d1;
+  --cover-ph-b: #dbcdb4;
+  --cover-ph-c: #cfbfa3;
+  --cover-ph-ink: rgba(62, 56, 47, 0.74);
+  --cover-shadow: rgba(58, 44, 26, 0.16);
+  --hatch: rgba(255, 255, 255, 0.16);
+  --solid-chip: rgba(253, 250, 243, 0.92);
+  --knob: #ffffff;
+  --track: rgba(31, 28, 23, 0.1);
+  --neutral-soft: rgba(31, 28, 23, 0.06);
+  --ok: #35664a;
+  --ok-strong: #3f8a5e;
+  --ok-soft: rgba(63, 138, 94, 0.1);
+  --ok-line: rgba(63, 138, 94, 0.28);
+  --ok-banner-bg: #f0fdf4;
+  --ok-banner-ink: #166534;
+  --ok-banner-line: #bbf7d0;
+  --notice-line: #ecd9a8;
+  --hero-a: #fbf7ee;
+  --hero-b: #f1e8d7;
+  --danger-strong-bg: #fbe2da;
+  --scrim: rgba(58, 44, 26, 0.38);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* 原生桥会写入真实状态栏高度，浏览器里退回 safe-area */
   --sat: env(safe-area-inset-top, 0px);
@@ -68,6 +94,30 @@ html[data-theme="night"] {
   --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
   --chrome: rgba(20, 18, 15, 0.94);
   --glow: #211d18;
+  --cover-a: #272119;
+  --cover-b: #1e1a14;
+  --cover-ph-a: #2b241b;
+  --cover-ph-b: #231e18;
+  --cover-ph-c: #1b1713;
+  --cover-ph-ink: rgba(221, 212, 197, 0.46);
+  --cover-shadow: rgba(0, 0, 0, 0.5);
+  --hatch: rgba(255, 255, 255, 0.05);
+  --solid-chip: rgba(44, 39, 32, 0.94);
+  --knob: #cfc5b6;
+  --track: rgba(255, 255, 255, 0.13);
+  --neutral-soft: rgba(255, 255, 255, 0.08);
+  --ok: #8fc9a1;
+  --ok-strong: #6bb887;
+  --ok-soft: rgba(122, 190, 143, 0.14);
+  --ok-line: rgba(143, 201, 161, 0.34);
+  --ok-banner-bg: rgba(122, 190, 143, 0.12);
+  --ok-banner-ink: #a6dbb8;
+  --ok-banner-line: rgba(143, 201, 161, 0.3);
+  --notice-line: rgba(213, 162, 74, 0.32);
+  --hero-a: #221e18;
+  --hero-b: #191511;
+  --danger-strong-bg: rgba(224, 120, 95, 0.2);
+  --scrim: rgba(0, 0, 0, 0.62);
 }
 
 html[data-theme="night"] .tag-plain {
@@ -251,12 +301,12 @@ header h1,
 }
 
 .conn.on {
-  color: #35664a;
+  color: var(--ok);
 }
 
 .conn.on i {
-  background: #3f8a5e;
-  box-shadow: 0 0 0 3px rgba(63, 138, 94, 0.16);
+  background: var(--ok-strong);
+  box-shadow: 0 0 0 3px var(--ok-soft);
 }
 
 .strip-divider {
@@ -700,8 +750,8 @@ h3:first-child {
   aspect-ratio: 3 / 4;
   border-radius: 10px;
   overflow: hidden;
-  background: linear-gradient(150deg, #e8dfcc, #d8cbb2);
-  box-shadow: 0 6px 16px rgba(58, 44, 26, 0.16);
+  background: linear-gradient(150deg, var(--cover-a), var(--cover-b));
+  box-shadow: 0 6px 16px var(--cover-shadow);
   transition: transform 0.18s var(--ease), box-shadow 0.18s var(--ease);
 }
 
@@ -720,11 +770,11 @@ h3:first-child {
   justify-content: center;
   background-image: repeating-linear-gradient(
       45deg,
-      rgba(255, 255, 255, 0.16) 0 6px,
+      var(--hatch) 0 6px,
       transparent 6px 12px
     ),
-    linear-gradient(150deg, #ece3d1, #dbcdb4 60%, #cfbfa3);
-  color: rgba(62, 56, 47, 0.74);
+    linear-gradient(150deg, var(--cover-ph-a), var(--cover-ph-b) 60%, var(--cover-ph-c));
+  color: var(--cover-ph-ink);
   font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
   font-size: 26px;
   line-height: 1;
@@ -767,9 +817,9 @@ h3:first-child {
   justify-content: center;
   border: 0;
   border-radius: 9px;
-  background: rgba(253, 250, 243, 0.92);
+  background: var(--solid-chip);
   color: var(--accent-ink);
-  box-shadow: 0 3px 10px rgba(58, 44, 26, 0.2);
+  box-shadow: 0 3px 10px var(--cover-shadow);
 }
 
 .tile-action svg {
@@ -1018,7 +1068,7 @@ nav .ico {
 .btn.danger:hover,
 .btn.danger:active {
   color: var(--danger);
-  background: #fbe2da;
+  background: var(--danger-strong-bg);
   border-color: rgba(147, 44, 28, 0.34);
 }
 
@@ -1070,7 +1120,7 @@ label {
 .sheet-mask {
   position: fixed;
   inset: 0;
-  background: rgba(58, 44, 26, 0.38);
+  background: var(--scrim);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
   z-index: 50;
@@ -1177,6 +1227,107 @@ label {
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--chrome);
+}
+
+/* 扫码入库成功卡片：默认已入库，只留「继续扫」和「取消保存」 */
+.scan-done {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin: 4px 0 10px;
+  border: 1px solid var(--ok-line);
+  border-radius: var(--radius-md);
+  background: var(--ok-soft);
+}
+
+.scan-done-cover {
+  flex: 0 0 auto;
+  width: 54px;
+  height: 76px;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(150deg, var(--cover-a), var(--cover-b));
+  color: var(--cover-ph-ink);
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.scan-done-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.scan-done-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.scan-done-info b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ok);
+  letter-spacing: 0.02em;
+}
+
+.scan-done-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-strong);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.scan-done-info .muted {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scan-done-check {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.scan-done-check svg {
+  width: 16px;
+  height: 16px;
+}
+
+.scan-done-tip {
+  margin: 0 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.scan-undo {
+  width: 100%;
+  margin-top: 8px;
+  min-height: 38px;
+  font-size: 12.5px;
 }
 
 .action-scan {
@@ -1415,7 +1566,7 @@ label {
   max-width: 430px;
   margin: 0 auto;
   background: var(--amber-soft);
-  border: 1px solid #ecd9a8;
+  border: 1px solid var(--notice-line);
   color: var(--amber);
   padding: 10px 12px;
   border-radius: var(--radius-sm);
@@ -1438,7 +1589,7 @@ label {
 
 .notice {
   background: var(--amber-soft);
-  border: 1px solid #ecd9a8;
+  border: 1px solid var(--notice-line);
   color: var(--amber);
   padding: 10px 12px;
   border-radius: var(--radius-sm);
@@ -1467,9 +1618,9 @@ label {
 
 .update-msg {
   padding: 9px 16px;
-  background: #f0fdf4;
-  color: #166534;
-  border-bottom: 1px solid #bbf7d0;
+  background: var(--ok-banner-bg);
+  color: var(--ok-banner-ink);
+  border-bottom: 1px solid var(--ok-banner-line);
   font-size: 12px;
 }
 
@@ -1695,7 +1846,7 @@ body.barcode-scanner-active .app {
   gap: 12px;
   margin: 0 -16px 14px;
   padding: 20px 16px;
-  background: linear-gradient(155deg, #fbf7ee 0%, #f1e8d7 100%);
+  background: linear-gradient(155deg, var(--hero-a) 0%, var(--hero-b) 100%);
   border-bottom: 1px solid var(--line);
 }
 
@@ -1749,9 +1900,9 @@ body.barcode-scanner-active .app {
 }
 
 .conn-pill.on {
-  color: #35664a;
-  border-color: rgba(63, 138, 94, 0.28);
-  background: rgba(63, 138, 94, 0.1);
+  color: var(--ok);
+  border-color: var(--ok-line);
+  background: var(--ok-soft);
 }
 
 .me-stats {
@@ -1909,7 +2060,7 @@ body.barcode-scanner-active .app {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--knob);
   box-shadow: var(--shadow-sm);
   transition: transform 0.2s var(--ease);
 }
@@ -1983,7 +2134,7 @@ body.barcode-scanner-active .app {
 
 @media (min-width: 700px) {
   body {
-    background: #e7dfd0;
+    background: var(--bg-soft);
   }
 
   .app {
@@ -2087,7 +2238,7 @@ body.barcode-scanner-active .app {
   flex: 1;
   height: 3px;
   border-radius: 2px;
-  background: rgba(31, 28, 23, 0.1);
+  background: var(--track);
   overflow: hidden;
 }
 
@@ -2110,21 +2261,18 @@ body.barcode-scanner-active .app {
 }
 
 .tag-plain {
-  background: rgba(31, 28, 23, 0.06);
+  background: var(--neutral-soft);
   color: var(--muted);
 }
 
-/* 格式徽标：EPUB 用绿色（沿用已下载那支绿），其它格式保持中性 */
-.tag-fmt {
-  background: rgba(31, 28, 23, 0.06);
-  color: var(--muted);
-}
-
+/* 格式徽标：EPUB / PDF / MOBI 统一淡绿色，不再按格式分颜色 */
+.tag-fmt,
 .tag-fmt.is-epub {
   background: rgba(68, 128, 84, 0.14);
-  color: #3f7d51;
+  color: var(--ok);
 }
 
+html[data-theme="night"] .tag-fmt,
 html[data-theme="night"] .tag-fmt.is-epub {
   background: rgba(122, 190, 143, 0.16);
   color: #8fc9a1;
@@ -2134,7 +2282,7 @@ html[data-theme="night"] .tag-fmt.is-epub {
 .tag-cached {
   background: transparent;
   box-shadow: inset 0 0 0 1px rgba(68, 128, 84, 0.38);
-  color: #3f7d51;
+  color: var(--ok);
 }
 
 html[data-theme="night"] .tag-cached {
@@ -2174,5 +2322,5 @@ html[data-theme="night"] .tag-cached {
 
 .theme-switch.on i {
   transform: translateX(22px);
-  background: #fff;
+  background: var(--knob);
 }

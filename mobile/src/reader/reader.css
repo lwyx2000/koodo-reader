@@ -177,6 +177,12 @@
   display: block;
 }
 
+/* 夜间看 PDF：纸面本身是白的，整页压暗一点，避免暗房里一屏白光 */
+.reader[data-rd-theme="night"] .pdf-page {
+  filter: brightness(0.82) contrast(1.02);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+
 .text-page {
   max-width: 760px;
   margin: 0 auto;

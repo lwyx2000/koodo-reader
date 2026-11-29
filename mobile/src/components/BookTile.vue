@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { api } from '../api'
+import { effectiveStatus, isReading as bookIsReading, progressPct } from '../bookState'
 
 const props = defineProps({
   book: { type: Object, required: true },
@@ -13,7 +14,9 @@ const props = defineProps({
 })
 defineEmits(['open'])
 
-const reading = computed(() => props.book.status === '在读')
+/** 手动标了「在读」，或者已经有进度（1%~99.5%），都算在读 */
+const reading = computed(() => bookIsReading(props.book))
+const statusText = computed(() => effectiveStatus(props.book))
 
 const letter = computed(() => {
   const clean = String(props.book.title || '')
@@ -22,10 +25,7 @@ const letter = computed(() => {
   return clean ? clean.slice(0, 1).toUpperCase() : '书'
 })
 
-const pct = computed(() => {
-  const n = Number(props.book.progress || 0)
-  return n > 0 ? Math.min(100, n) : 0
-})
+const pct = computed(() => progressPct(props.book))
 
 const progressLabel = computed(() => {
   if (!pct.value) return ''
@@ -35,8 +35,6 @@ const progressLabel = computed(() => {
 })
 
 const tags = computed(() => (props.book.tags || []).slice(0, 2))
-/** epub 徽标用绿色，其它格式保持中性灰 */
-const isEpub = computed(() => String(props.format || '').toUpperCase().startsWith('EPUB'))
 </script>
 
 <template>
@@ -50,7 +48,7 @@ const isEpub = computed(() => String(props.format || '').toUpperCase().startsWit
         loading="lazy"
       />
       <div v-else class="tile-ph"><span>{{ letter }}</span></div>
-      <span v-if="reading" class="tile-flag">正在读</span>
+      <span v-if="reading" class="tile-flag">在读</span>
       <slot name="action" />
     </div>
 
@@ -58,8 +56,8 @@ const isEpub = computed(() => String(props.format || '').toUpperCase().startsWit
 
     <div class="tile-meta">
       <span v-if="book.pendingUpload" class="tag">待上传</span>
-      <span v-if="format" class="tag tag-fmt" :class="{ 'is-epub': isEpub }">{{ format }}</span>
-      <span v-if="book.status" class="tag" :class="{ live: reading }">{{ book.status }}</span>
+      <span v-if="format" class="tag tag-fmt">{{ format }}</span>
+      <span v-if="statusText" class="tag" :class="{ live: reading }">{{ statusText }}</span>
       <span v-if="cached" class="tag tag-cached">已下载</span>
       <span v-if="meta" class="tile-meta-text">{{ meta }}</span>
     </div>

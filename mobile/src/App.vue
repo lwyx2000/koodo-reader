@@ -15,6 +15,7 @@ import { checkUpdate, downloadAndInstall } from './updater'
 import { haptic } from './haptics'
 import { theme, toggleTheme } from './theme'
 import { queueProgress, flushProgress } from './progress'
+import { statusForProgress } from './bookState'
 import { toastText, hideToast } from './ui/toast'
 
 // 阅读器按需加载，避免 epub/pdf 解析库拖慢启动
@@ -99,7 +100,7 @@ const filteredBooks = computed(() => {
   let list = activeBooks.value
   if (isListTab.value) list = list.filter((b) => b.type === active.value)
   if (filterStatus.value) {
-    list = list.filter((b) => ((b.status || '').trim() || '未标记') === filterStatus.value)
+    list = list.filter((b) => (effectiveStatus(b) || '未标记') === filterStatus.value)
   }
   if (filterTag.value) {
     list = list.filter((b) => (b.tags || []).some((t) => String(t).trim() === filterTag.value))
@@ -255,12 +256,18 @@ function openReader(book) {
 function onReaderProgress(p) {
   if (!readerBook.value) return
   const pct = Math.round((p && p.pct ? p.pct : 0) * 10000) / 100
+  const prevStatus = String(readerBook.value.status || '').trim()
+  // 读到有进度就补上「在读」，电脑端也能看到；读完记「已读」，手动标过的状态不动
+  const nextStatus = statusForProgress(prevStatus, pct)
   const record = {
     ...readerBook.value,
     progress: pct,
+    status: nextStatus,
     progress_at: new Date().toISOString(),
     progress_location: (p && p.loc) || null
   }
+  // 状态跟着进度变了，要额外走一次书目同步，光推进度不会带上 status
+  if (nextStatus !== prevStatus) record.statusTouched = true
   readerBook.value = record
   progressPending = record
   clearTimeout(progressTimer)
@@ -280,7 +287,10 @@ async function persistProgress() {
   } catch (e) {
     plain = { ...record }
   }
-  await saveBook(plain, false)
+  const statusTouched = !!plain.statusTouched
+  delete plain.statusTouched
+  // 只有自动补状态那一次需要把整条书目排进同步队列，平时只推进度，避免频繁 upsert
+  await saveBook(plain, statusTouched)
   queueProgress({ bookId: plain.id, percentage: plain.progress, location: plain.progress_location })
   flushProgress()
 }

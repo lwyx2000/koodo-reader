@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { effectiveStatus } from '../bookState'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -27,18 +28,14 @@ const localStats = computed(() => {
   let physical = 0
   let ebookBytes = 0
   let recent30 = 0
-  let inProgress = 0
   let finished = 0
 
   for (const b of liveBooks.value) {
     if (b.type === 'ebook') ebook++
     if (b.type === 'physical') physical++
-    const pct = Number(b.progress || 0)
-    if (pct > 0) {
-      if (pct >= 99.5) finished++
-      else inProgress++
-    }
-    const status = b.status || '未标记'
+    if (Number(b.progress || 0) >= 99.5) finished++
+    // 有进度但没手动标记的书也算「在读」，统计口径和书架保持一致
+    const status = effectiveStatus(b) || '未标记'
     byStatus[status] = (byStatus[status] || 0) + 1
     for (const tag of b.tags || []) {
       const t = String(tag).trim()
@@ -62,7 +59,6 @@ const localStats = computed(() => {
     ebook,
     physical,
     reading: byStatus['在读'] || 0,
-    inProgress,
     finished,
     recent30,
     ebookBytes,
@@ -107,8 +103,8 @@ const maxMonth = computed(() => Math.max(1, ...(stats.value.monthly || []).map((
       <div class="stat"><span class="muted">电子书</span><b>{{ stats.ebook }}</b></div>
       <div class="stat"><span class="muted">实体书</span><b>{{ stats.physical }}</b></div>
       <div class="stat"><span class="muted">在读</span><b>{{ stats.reading }}</b></div>
-      <div class="stat"><span class="muted">正在读（有进度）</span><b>{{ stats.inProgress }}</b></div>
       <div class="stat"><span class="muted">已读完</span><b>{{ stats.finished }}</b></div>
+      <div class="stat"><span class="muted">未标记</span><b>{{ stats.byStatus['未标记'] || 0 }}</b></div>
       <div class="stat"><span class="muted">近 30 天新增</span><b>{{ stats.recent30 }}</b></div>
       <div class="stat"><span class="muted">电子书容量</span><b style="font-size: 18px">{{ formatSize(stats.ebookBytes) }}</b></div>
     </div>

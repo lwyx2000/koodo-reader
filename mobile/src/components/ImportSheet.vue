@@ -2,7 +2,7 @@
 import { ref, reactive, onMounted, nextTick } from 'vue'
 import { scanIsbn } from '../scanner'
 import { api } from '../api'
-import { newId, saveBook, queueUpload } from '../db'
+import { newId, saveBook, deleteBook, queueUpload } from '../db'
 import { haptic } from '../haptics'
 import { showToast } from '../ui/toast'
 
@@ -16,6 +16,9 @@ const busy = ref(false)
 const step = ref('menu')
 const message = ref('')
 const fileInput = ref(null)
+/** 刚入库的那本：用于「取消保存」撤销和「修改信息」 */
+const savedBook = ref(null)
+const editing = ref(false)
 
 const form = reactive({
   isbn: '', title: '', author: '', publisher: '', year: null, pages: null,
@@ -120,12 +123,22 @@ async function scan() {
       summary: meta.summary || ''
     })
     if (form.title) {
-      // 查到了就把「正在查询」换成明确反馈，别让人以为还卡着
+      // 查到即入库：实体书默认就是「扫一本存一本」，不再让人多点一次保存
       const src = SOURCE_NAMES[meta.source] || ''
-      message.value = src ? `已查到《${form.title}》· ${src}，请核对后保存` : `已查到《${form.title}》，请核对后保存`
-    } else {
-      message.value = isbnFailText(meta)
+      const record = buildRecord()
+      const res = await persistBook(record)
+      if (res.duplicate) {
+        message.value = dupMessage(res.book)
+        step.value = 'menu'
+        return
+      }
+      haptic(10)
+      showToast(`《${record.title}》已入库`)
+      showSaved(record, src ? `已查到《${record.title}》· ${src}，已自动入库为实体书` : '已自动入库为实体书')
+      resetForm()
+      return
     }
+    message.value = isbnFailText(meta)
     step.value = 'form'
   } finally {
     busy.value = false
@@ -134,6 +147,8 @@ async function scan() {
 
 function manual() {
   form.isbn = ''
+  editing.value = false
+  savedBook.value = null
   message.value = ''
   step.value = 'form'
 }
@@ -145,29 +160,23 @@ function resetForm() {
   })
 }
 
-async function savePhysical() {
-  if (!form.title.trim()) return (message.value = '请填写书名')
-  const title = form.title.trim()
-
-  let hit = localDuplicate({ isbn: form.isbn, title, type: 'physical' })
-  if (!hit) {
+/** 表单 → 一条实体书记录；改信息时沿用原记录的 id、创建时间和状态 */
+function buildRecord() {
+  const now = new Date().toISOString()
+  // savedBook 是响应式对象，直接展开会带出 Proxy，IndexedDB 结构化克隆存不进去
+  let keep = null
+  if (editing.value && savedBook.value) {
     try {
-      hit = (await api.findBook({ isbn: form.isbn, title, author: form.author, type: 'physical' })).book
+      keep = JSON.parse(JSON.stringify(savedBook.value))
     } catch (e) {
-      /* 离线：只靠本地判重 */
+      keep = { ...savedBook.value }
     }
   }
-  if (hit) {
-    message.value = dupMessage(hit)
-    step.value = 'menu'
-    return
-  }
-
-  const now = new Date().toISOString()
-  const book = {
-    id: newId(),
+  return {
+    ...(keep || {}),
+    id: keep ? keep.id : newId(),
     type: 'physical',
-    title,
+    title: form.title.trim(),
     author: form.author,
     publisher: form.publisher,
     isbn: form.isbn,
@@ -175,33 +184,142 @@ async function savePhysical() {
     pages: form.pages,
     cover_url: form.cover_url,
     summary: form.summary,
-    status: '',
-    tags: [],
-    note: '',
-    created_at: now,
+    status: keep ? keep.status || '' : '',
+    tags: keep ? keep.tags || [] : [],
+    note: keep ? keep.note || '' : '',
+    created_at: keep ? keep.created_at : now,
     updated_at: now
   }
+}
+
+/** 入库：在线交给服务端判重，离线或断网就存本机等同步 */
+async function persistBook(record) {
+  try {
+    const res = await api.importBook(record)
+    if (res && res.duplicate) return { duplicate: res.book || record }
+    // 本地也留一份，列表立刻能看到，撤销也有据可依
+    await saveBook(record, false)
+    return { ok: true, book: record }
+  } catch (e) {
+    await saveBook(record)
+    return { ok: true, book: record }
+  }
+}
+
+function showSaved(book, tip) {
+  savedBook.value = book
+  editing.value = false
+  message.value = tip || ''
+  step.value = 'saved'
+  emit('saved')
+}
+
+/** 入库成功后的「继续扫下一本」：不关弹层，直接再开扫码 */
+function nextScan() {
+  savedBook.value = null
+  editing.value = false
+  resetForm()
+  message.value = ''
+  step.value = 'menu'
+  nextTick(scan)
+}
+
+/** 取消保存：把这本从书库撤掉 */
+async function undo() {
+  const book = savedBook.value
+  if (!book || busy.value) return
   busy.value = true
   try {
-    // 在线时交给服务端再判一次重（防两台设备同时入库），离线就存本机等同步
-    const res = await api.importBook(book)
-    if (res.duplicate) {
-      busy.value = false
-      message.value = dupMessage(res.book || book)
+    try {
+      await api.removeBook(book.id)
+    } catch (e) {
+      /* 离线：本地队列会在下次同步时补删 */
+    }
+    await deleteBook(book.id)
+    haptic(12)
+    showToast(`已取消《${book.title}》的入库`)
+    savedBook.value = null
+    editing.value = false
+    resetForm()
+    message.value = '已取消保存，可继续扫码'
+    step.value = 'menu'
+    emit('saved')
+  } finally {
+    busy.value = false
+  }
+}
+
+function editSaved() {
+  const book = savedBook.value
+  if (!book) return
+  Object.assign(form, {
+    isbn: book.isbn || '',
+    title: book.title || '',
+    author: book.author || '',
+    publisher: book.publisher || '',
+    year: book.year ?? null,
+    pages: book.pages ?? null,
+    cover_url: book.cover_url || '',
+    summary: book.summary || ''
+  })
+  editing.value = true
+  message.value = '改完点「保存修改」，库里那本会一起更新'
+  step.value = 'form'
+}
+
+function backFromForm() {
+  message.value = ''
+  if (editing.value && savedBook.value) {
+    editing.value = false
+    step.value = 'saved'
+    return
+  }
+  step.value = 'menu'
+}
+
+async function savePhysical() {
+  if (!form.title.trim()) return (message.value = '请填写书名')
+  const title = form.title.trim()
+
+  // 新书先判重；改信息时不用再判，否则会把自己当成重复
+  if (!editing.value) {
+    let hit = localDuplicate({ isbn: form.isbn, title, type: 'physical' })
+    if (!hit) {
+      try {
+        hit = (await api.findBook({ isbn: form.isbn, title, author: form.author, type: 'physical' })).book
+      } catch (e) {
+        /* 离线：只靠本地判重 */
+      }
+    }
+    if (hit) {
+      message.value = dupMessage(hit)
       step.value = 'menu'
       return
     }
-  } catch (e) {
-    await saveBook(book)
   }
-  haptic(8)
-  // 保存成功：明确提示，清掉上一本的信息回到扫码入口，不关闭弹层，方便连续录入
-  showToast(`《${title}》已加入实体书`)
-  resetForm()
-  message.value = `《${title}》已保存，可继续扫下一本`
-  step.value = 'menu'
-  emit('saved')
-  busy.value = false
+
+  const record = buildRecord()
+  busy.value = true
+  try {
+    if (editing.value) {
+      await saveBook(record)
+      haptic(8)
+      showToast('已更新书目信息')
+      showSaved(record, `《${title}》已更新`)
+      return
+    }
+    const res = await persistBook(record)
+    if (res.duplicate) {
+      message.value = dupMessage(res.book)
+      step.value = 'menu'
+      return
+    }
+    haptic(8)
+    showToast(`《${title}》已加入实体书`)
+    showSaved(record, `《${title}》已入库，可继续扫下一本`)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function onFile(event) {
@@ -257,7 +375,7 @@ onMounted(async () => {
     <div class="sheet">
       <div class="sheet-handle"></div>
       <div class="row" style="justify-content: space-between; align-items: center">
-        <h2>{{ step === 'menu' ? '导入图书' : '扫码结果' }}</h2>
+        <h2>{{ step === 'menu' ? '导入图书' : step === 'saved' ? '已入库' : editing ? '修改信息' : '扫码结果' }}</h2>
         <button class="icon-btn" @click="emit('close')" aria-label="关闭" title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <path d="M18 6 6 18M6 6l12 12" />
@@ -309,6 +427,38 @@ onMounted(async () => {
         <p class="muted" style="margin: 12px 2px 0">{{ message }}</p>
       </template>
 
+      <template v-else-if="step === 'saved'">
+        <div class="scan-done">
+          <div class="scan-done-cover">
+            <img
+              v-if="savedBook && savedBook.cover_url"
+              :src="api.coverUrl(savedBook.cover_url)"
+              alt=""
+              @error="$event.target.style.display = 'none'"
+            />
+            <span v-else>{{ (savedBook && savedBook.title ? savedBook.title : '书').slice(0, 1) }}</span>
+          </div>
+          <div class="scan-done-info">
+            <b>已入库为实体书</b>
+            <span class="scan-done-title">{{ savedBook && savedBook.title }}</span>
+            <span class="muted">
+              {{ [savedBook && savedBook.author, savedBook && savedBook.publisher].filter(Boolean).join(' · ') || '未填写作者' }}
+            </span>
+          </div>
+          <span class="scan-done-check" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m5 12.5 4.5 4.5L19 7.5" />
+            </svg>
+          </span>
+        </div>
+        <p class="scan-done-tip">{{ message }}</p>
+        <div class="row" style="margin-top: 14px">
+          <button class="btn primary" style="flex: 1" :disabled="busy" @click="nextScan">继续扫下一本</button>
+          <button class="btn" :disabled="busy" @click="editSaved">修改</button>
+        </div>
+        <button class="btn danger scan-undo" :disabled="busy" @click="undo">取消保存为实体书</button>
+      </template>
+
       <template v-else>
         <div class="notice" v-if="message">{{ message }}</div>
         <div v-if="form.cover_url" class="scan-cover">
@@ -323,8 +473,10 @@ onMounted(async () => {
         </div>
         <label>ISBN</label><input v-model="form.isbn" />
         <div class="row" style="margin-top: 16px">
-          <button class="btn primary" style="flex: 1" :disabled="busy" @click="savePhysical">保存为实体书</button>
-          <button class="btn" :disabled="busy" @click="step = 'menu'; message = ''">重新扫码</button>
+          <button class="btn primary" style="flex: 1" :disabled="busy" @click="savePhysical">
+            {{ editing ? '保存修改' : '保存为实体书' }}
+          </button>
+          <button class="btn" :disabled="busy" @click="backFromForm">{{ editing ? '不改了' : '重新扫码' }}</button>
         </div>
       </template>
     </div>
