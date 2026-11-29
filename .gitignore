@@ -67,4 +67,5 @@ kookit-extra-browser.mjs
 /dev-library/apk/
 
 # WorkBuddy 会话数据
+.workbuddy
 .workbuddy/
