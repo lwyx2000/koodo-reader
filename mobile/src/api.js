@@ -45,6 +45,9 @@ export const api = {
       body: JSON.stringify({ changes, since })
     }),
   lookupIsbn: (isbn) => request('/api/isbn/' + encodeURIComponent(isbn), {}, 30000),
+  /** 按书名关键词检索候选书目，供手动录入时带出信息 */
+  searchTitle: (q, limit = 12) =>
+    request('/api/search/title?q=' + encodeURIComponent(q) + '&limit=' + limit, {}, 20000),
   progress: (since) =>
     request('/api/progress' + (since ? '?since=' + encodeURIComponent(since) : ''), {}, 10000),
   pushProgress: (items) =>

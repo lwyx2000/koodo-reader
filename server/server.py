@@ -785,6 +785,38 @@ def lookup_public_isbn(isbn):
     return None
 
 
+def search_books_by_title(query, limit=12):
+    """按书名关键词检索候选书目（conanxin 公开接口，免费无 key）。
+
+    只返回文字元数据，不逐本抓封面——候选多时逐本查豆瓣太慢。
+    App 选中某一本后，用其 isbn 走 /api/isbn/{isbn} 补封面即可。
+    """
+    q = (query or "").strip()
+    if not q:
+        return {"query": q, "items": []}
+    url = "https://books.conanxin.com/api/search?q=" + urllib.parse.quote(q)
+    try:
+        data = json.loads(fetch_text(url, timeout=10).decode("utf-8", "ignore"))
+    except Exception as e:
+        return {"query": q, "items": [], "error": str(e)[:200]}
+    items = []
+    for item in data.get("items", []) or []:
+        title = (item.get("title") or "").strip()
+        if not title:
+            continue
+        items.append({
+            "title": title,
+            "author": item.get("author"),
+            "publisher": item.get("publisher"),
+            "year": item.get("year"),
+            "pages": item.get("pages"),
+            "isbn": str(item.get("isbn") or "") or None,
+        })
+        if len(items) >= limit:
+            break
+    return {"query": q, "items": items}
+
+
 def lookup_douban(isbn):
     """豆瓣 ISBN 页面兜底，解析 JSON-LD / og meta / #info。接口非官方，失败时返回 None。"""
     html = fetch_text("https://book.douban.com/isbn/" + isbn, timeout=8).decode("utf-8", "ignore")
@@ -1293,8 +1325,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/health", "/api/stats", "/api/app/version",
                     "/api/books", "/api/books/batch/enrich", "/api/books/{id}/enrich",
                     "/api/books/find", "/api/books/import",
-                    "/api/progress", "/api/isbn/{isbn}", "/api/files/{filename}",
-                    "/download"
+                    "/api/progress", "/api/isbn/{isbn}", "/api/search/title?q={书名}",
+                    "/api/files/{filename}", "/download"
                 ],
             })
 
@@ -1338,6 +1370,14 @@ class Handler(BaseHTTPRequestHandler):
                 "progress": [dict(r) for r in rows],
                 "serverTime": now_iso(),
             })
+
+        if path == "/api/search/title":
+            q = (query.get("q") or [""])[0]
+            try:
+                limit = max(1, min(30, int((query.get("limit") or ["12"])[0])))
+            except (ValueError, TypeError):
+                limit = 12
+            return send_json(self, 200, search_books_by_title(q, limit))
 
         if path.startswith("/api/isbn/"):
             return send_json(self, 200, get_isbn_meta(path[len("/api/isbn/"):]))

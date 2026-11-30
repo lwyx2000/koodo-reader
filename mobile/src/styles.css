@@ -1229,6 +1229,37 @@ label {
   background: var(--chrome);
 }
 
+/* 手动录入：按书名查询候选 */
+.title-search { padding: 0 0 12px; }
+.title-search-row { display: flex; gap: 8px; align-items: stretch; }
+.title-search-row input { flex: 1; min-width: 0; }
+.title-search-row .btn { flex: 0 0 auto; white-space: nowrap; }
+.title-results {
+  margin-top: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.title-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.title-result:last-child { border-bottom: 0; }
+.title-result:hover, .title-result:active { background: var(--chrome); }
+.title-result-main { font-size: 14px; font-weight: 600; }
+.title-result-sub { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.title-search-empty { font-size: 12px; color: var(--muted); margin: 8px 2px 0; }
+
 /* 手动录入：拍摄/选择封面 */
 .cover-pick {
   display: flex;

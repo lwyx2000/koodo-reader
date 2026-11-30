@@ -52,6 +52,59 @@ const form = reactive({
   cover_url: '', summary: ''
 })
 
+/** 按书名检索候选：searching 控制转圈，results 是候选列表 */
+const searchQuery = ref('')
+const searching = ref(false)
+const searchResults = ref([])
+const searchDone = ref(false)
+
+async function searchByTitle() {
+  const q = searchQuery.value.trim()
+  if (!q || searching.value) return
+  searching.value = true
+  searchDone.value = false
+  searchResults.value = []
+  message.value = ''
+  try {
+    const res = await api.searchTitle(q, 12)
+    searchResults.value = Array.isArray(res.items) ? res.items : []
+    searchDone.value = true
+    if (!searchResults.value.length) message.value = '没找到相关书目，请手动填写'
+  } catch (e) {
+    searchDone.value = true
+    message.value = '书名查询失败：' + (e.message || '网络异常') + '，请手动填写'
+  } finally {
+    searching.value = false
+  }
+}
+
+/** 选中候选：先填文字字段，再用 isbn 异步补封面 */
+function chooseCandidate(item) {
+  Object.assign(form, {
+    title: item.title || '',
+    author: item.author || '',
+    publisher: item.publisher || '',
+    year: item.year || null,
+    pages: item.pages || null,
+    isbn: item.isbn || '',
+    summary: form.summary || ''
+  })
+  searchResults.value = []
+  searchDone.value = false
+  const isbn = item.isbn
+  if (isbn) {
+    message.value = '已带入书目信息，正在补封面…'
+    api.lookupIsbn(isbn).then((meta) => {
+      if (meta && meta.cover_url && form.isbn === isbn) {
+        form.cover_url = meta.cover_url
+        message.value = '已带入书目信息与封面'
+      }
+    }).catch(() => { /* 补封面失败不影响已填字段 */ })
+  } else {
+    message.value = '已带入书目信息'
+  }
+}
+
 function normIsbn(v) {
   return String(v || '').replace(/[^0-9Xx]/g, '').toUpperCase()
 }
@@ -179,7 +232,15 @@ function manual() {
   editing.value = false
   savedBook.value = null
   message.value = ''
+  clearSearch()
   step.value = 'form'
+}
+
+function clearSearch() {
+  searchQuery.value = ''
+  searchResults.value = []
+  searchDone.value = false
+  searching.value = false
 }
 
 function resetForm() {
@@ -187,6 +248,7 @@ function resetForm() {
     isbn: '', title: '', author: '', publisher: '', year: null, pages: null,
     cover_url: '', summary: ''
   })
+  clearSearch()
 }
 
 /**
@@ -352,6 +414,7 @@ function editSaved() {
     summary: book.summary || ''
   })
   editing.value = true
+  clearSearch()
   message.value = '改完点「保存修改」，库里那本会一起更新'
   step.value = 'form'
 }
@@ -553,6 +616,33 @@ onMounted(async () => {
 
       <template v-else>
         <div class="notice" v-if="message">{{ message }}</div>
+
+        <div v-if="!editing" class="title-search">
+          <label>按书名查询（可选）</label>
+          <div class="title-search-row">
+            <input
+              v-model="searchQuery"
+              placeholder="输入书名，带出作者、出版社等信息"
+              @keyup.enter="searchByTitle"
+            />
+            <button class="btn" :disabled="searching || !searchQuery.trim()" @click="searchByTitle">
+              {{ searching ? '查询中…' : '查询' }}
+            </button>
+          </div>
+          <div v-if="searchResults.length" class="title-results">
+            <button
+              v-for="(item, i) in searchResults" :key="i"
+              class="title-result" @click="chooseCandidate(item)"
+            >
+              <span class="title-result-main">{{ item.title }}</span>
+              <span class="title-result-sub">
+                {{ [item.author, item.publisher, item.year].filter(Boolean).join(' · ') || '无详细信息' }}
+              </span>
+            </button>
+          </div>
+          <p v-else-if="searchDone" class="title-search-empty">没找到相关书目，可在下面手动填写</p>
+        </div>
+
         <div class="cover-pick">
           <div class="cover-pick-preview">
             <img

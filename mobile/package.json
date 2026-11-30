@@ -1,8 +1,9 @@
 {
   "name": "shijuan-mobile",
-  "version": "1.5.18",
-  "androidVersionCode": 24,
+  "version": "1.5.19",
+  "androidVersionCode": 25,
   "androidReleaseNotes": [
+    "手动录入实体书可按书名查询，带出作者、出版社、年份并自动补封面",
     "手动录入实体书时可直接用摄像头拍封面，拍照后自动压缩、离线也能用",
     "固定应用签名，以后更新可直接覆盖安装，无需先卸载",
     "后端连接探测改为仅在首页加载时请求一次，去掉后台定时轮询，更省电省流量",
