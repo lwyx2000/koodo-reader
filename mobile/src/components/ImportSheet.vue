@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted, nextTick } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { scanIsbn } from '../scanner'
 import { api } from '../api'
 import { newId, saveBook, deleteBook, queueUpload } from '../db'
@@ -19,6 +19,31 @@ const fileInput = ref(null)
 /** 刚入库的那本：用于「取消保存」撤销和「修改信息」 */
 const savedBook = ref(null)
 const editing = ref(false)
+/** 「继续扫下一本」自动倒计时（秒）；0 表示未启动 */
+const nextCountdown = ref(0)
+let nextTimer = null
+
+function stopCountdown() {
+  if (nextTimer) {
+    clearInterval(nextTimer)
+    nextTimer = null
+  }
+  nextCountdown.value = 0
+}
+
+function startCountdown(seconds = 5) {
+  stopCountdown()
+  nextCountdown.value = seconds
+  nextTimer = setInterval(() => {
+    nextCountdown.value -= 1
+    if (nextCountdown.value <= 0) {
+      stopCountdown()
+      nextScan()
+    }
+  }, 1000)
+}
+
+onBeforeUnmount(stopCountdown)
 
 const form = reactive({
   isbn: '', title: '', author: '', publisher: '', year: null, pages: null,
@@ -57,7 +82,9 @@ function isbnFailText(meta) {
 
 /** 本机已有书目里找同一本：ISBN > 文件名 > 书名+大小 > 书名+作者 */
 function localDuplicate({ isbn, title, filename, filesize, type }) {
-  const list = props.books || []
+  // 取消保存的书是软删除（deleted=1），本地列表仍带着它；判重必须跳过，
+  // 否则会出现「提示已经有了、实体书列表却看不到」。
+  const list = (props.books || []).filter((b) => !b.deleted)
   if (isbn) {
     const hit = list.find((b) => normIsbn(b.isbn) === normIsbn(isbn))
     if (hit) return hit
@@ -160,6 +187,11 @@ function resetForm() {
   })
 }
 
+function closeSheet() {
+  stopCountdown()
+  emit('close')
+}
+
 /** 表单 → 一条实体书记录；改信息时沿用原记录的 id、创建时间和状态 */
 function buildRecord() {
   const now = new Date().toISOString()
@@ -212,10 +244,13 @@ function showSaved(book, tip) {
   message.value = tip || ''
   step.value = 'saved'
   emit('saved')
+  // 入库成功后自动倒计时进入下一本，连续扫码不用每次都点
+  startCountdown(5)
 }
 
 /** 入库成功后的「继续扫下一本」：不关弹层，直接再开扫码 */
 function nextScan() {
+  stopCountdown()
   savedBook.value = null
   editing.value = false
   resetForm()
@@ -226,6 +261,7 @@ function nextScan() {
 
 /** 取消保存：把这本从书库撤掉 */
 async function undo() {
+  stopCountdown()
   const book = savedBook.value
   if (!book || busy.value) return
   busy.value = true
@@ -250,6 +286,7 @@ async function undo() {
 }
 
 function editSaved() {
+  stopCountdown()
   const book = savedBook.value
   if (!book) return
   Object.assign(form, {
@@ -371,12 +408,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="sheet-mask" @click.self="emit('close')">
+    <div class="sheet-mask" @click.self="closeSheet">
     <div class="sheet">
       <div class="sheet-handle"></div>
       <div class="row" style="justify-content: space-between; align-items: center">
         <h2>{{ step === 'menu' ? '导入图书' : step === 'saved' ? '已入库' : editing ? '修改信息' : '扫码结果' }}</h2>
-        <button class="icon-btn" @click="emit('close')" aria-label="关闭" title="关闭">
+        <button class="icon-btn" @click="closeSheet" aria-label="关闭" title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
@@ -453,9 +490,12 @@ onMounted(async () => {
         </div>
         <p class="scan-done-tip">{{ message }}</p>
         <div class="row" style="margin-top: 14px">
-          <button class="btn primary" style="flex: 1" :disabled="busy" @click="nextScan">继续扫下一本</button>
+          <button class="btn primary" style="flex: 1" :disabled="busy" @click="nextScan">
+            继续扫下一本<span v-if="nextCountdown > 0">（{{ nextCountdown }}s）</span>
+          </button>
           <button class="btn" :disabled="busy" @click="editSaved">修改</button>
         </div>
+        <p v-if="nextCountdown > 0" class="scan-done-tip">{{ nextCountdown }} 秒后自动继续，点「修改」或「取消保存」可中止</p>
         <button class="btn danger scan-undo" :disabled="busy" @click="undo">取消保存为实体书</button>
       </template>
 
