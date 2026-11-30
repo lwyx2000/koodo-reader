@@ -2,6 +2,9 @@ import { Capacitor } from '@capacitor/core'
 import { BarcodeScanner, BarcodeFormat, LensFacing } from '@capacitor-mlkit/barcode-scanning'
 import { haptic } from './haptics'
 
+/** 扫码覆盖层点「手动录入」时返回的标记：让上层跳到手动录入表单，而不是弹 ISBN 数字框 */
+export const MANUAL_REQUEST = '__MANUAL_FORM__'
+
 export function normalizeIsbn(value) {
   const v = String(value || '')
     .replace(/[^0-9Xx]/g, '')
@@ -37,46 +40,22 @@ function mountOverlay({ onCancel, onTorch, onManual }) {
       </button>
       <button class="scanner-ctrl" data-act="manual">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-        <span>手动输入</span>
+        <span>手动录入</span>
       </button>
       <button class="scanner-ctrl" data-act="cancel">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
         <span>取消</span>
       </button>
     </div>
-    <div class="scanner-manual" hidden>
-      <label>输入书背条形码下方的数字</label>
-      <input class="scanner-input" inputmode="numeric" autocomplete="off" placeholder="9787115470000" />
-      <div class="scanner-manual-actions">
-        <button class="scanner-btn ghost" data-act="manual-back">返回扫码</button>
-        <button class="scanner-btn primary" data-act="manual-ok">确认</button>
-      </div>
-    </div>
   `
   document.body.appendChild(el)
 
   const torchBtn = el.querySelector('[data-act="torch"]')
-  const manual = el.querySelector('.scanner-manual')
-  const input = el.querySelector('.scanner-input')
 
   el.querySelector('[data-act="cancel"]').addEventListener('click', onCancel)
-  el.querySelector('[data-act="manual"]').addEventListener('click', () => {
-    manual.hidden = false
-    setTimeout(() => input.focus(), 40)
-  })
-  el.querySelector('[data-act="manual-back"]').addEventListener('click', () => {
-    manual.hidden = true
-    input.value = ''
-  })
+  // 点「手动录入」直接退回上层进入手动录入表单（拍照封面 + 书名/ISBN 查询）
+  el.querySelector('[data-act="manual"]').addEventListener('click', onManual)
   torchBtn.addEventListener('click', () => onTorch(torchBtn))
-  el.querySelector('[data-act="manual-ok"]').addEventListener('click', () => {
-    const raw = input.value.trim()
-    if (!raw) return
-    onManual(normalizeIsbn(raw) || raw)
-  })
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') el.querySelector('[data-act="manual-ok"]').click()
-  })
 
   return { el, torchBtn }
 }
@@ -136,7 +115,7 @@ export async function scanIsbn() {
 
         const mounted = mountOverlay({
           onCancel: () => finish(null),
-          onManual: (value) => finish(value),
+          onManual: () => finish(MANUAL_REQUEST),
           onTorch: async (btn) => {
             try {
               await BarcodeScanner.toggleTorch()

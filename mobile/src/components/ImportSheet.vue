@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { scanIsbn } from '../scanner'
+import { scanIsbn, MANUAL_REQUEST } from '../scanner'
 import { api } from '../api'
 import { newId, saveBook, deleteBook, queueUpload } from '../db'
 import { haptic } from '../haptics'
@@ -18,6 +18,8 @@ const message = ref('')
 const fileInput = ref(null)
 /** 拍封面：手机上直接调摄像头，桌面浏览器退化为选图片文件 */
 const coverInput = ref(null)
+/** 本地上传封面：相册/文件选择，不强制调摄像头 */
+const coverLocalInput = ref(null)
 /** 刚入库的那本：用于「取消保存」撤销和「修改信息」 */
 const savedBook = ref(null)
 const editing = ref(false)
@@ -66,16 +68,47 @@ async function searchByTitle() {
   searchResults.value = []
   message.value = ''
   try {
+    // 输入的是 ISBN（纯数字/X，10 或 13 位）时走精确查询，一步带出字段和封面
+    const digits = q.replace(/[^0-9Xx]/g, '').toUpperCase()
+    if ((digits.length === 10 || digits.length === 13) && !/[^\dXx\-\s]/.test(q)) {
+      const meta = await api.lookupIsbn(digits)
+      if (meta && meta.title) {
+        Object.assign(form, {
+          title: meta.title || '',
+          author: meta.author || '',
+          publisher: meta.publisher || '',
+          year: meta.year || null,
+          pages: meta.pages || null,
+          isbn: meta.isbn || digits,
+          cover_url: meta.cover_url || '',
+          summary: form.summary || ''
+        })
+        searchDone.value = true
+        message.value = '已按 ISBN 带出书目信息' + (meta.cover_url ? '与封面' : '')
+      } else {
+        searchDone.value = true
+        message.value = isbnFailText(meta) || '没查到这个 ISBN，请手动填写'
+      }
+      return
+    }
     const res = await api.searchTitle(q, 12)
     searchResults.value = Array.isArray(res.items) ? res.items : []
     searchDone.value = true
     if (!searchResults.value.length) message.value = '没找到相关书目，请手动填写'
   } catch (e) {
     searchDone.value = true
-    message.value = '书名查询失败：' + (e.message || '网络异常') + '，请手动填写'
+    message.value = 'ISBN/书名查询失败：' + (e.message || '网络异常') + '，请手动填写'
   } finally {
     searching.value = false
   }
+}
+
+/** 把搜索框里输入的文字直接填进「书名」，搜不到也能继续手填其它字段 */
+function useSearchAsTitle() {
+  const q = searchQuery.value.trim()
+  if (!q) return
+  form.title = q
+  message.value = '已把搜索内容填入书名'
 }
 
 /** 选中候选：先填文字字段，再用 isbn 异步补封面 */
@@ -174,6 +207,8 @@ async function scan() {
   message.value = '正在扫码…'
   try {
     const isbn = await scanIsbn()
+    // 扫码覆盖层点「手动录入」：跳到拍照封面 + 书名/ISBN 查询的表单
+    if (isbn === MANUAL_REQUEST) { manual(); return }
     if (!isbn) { message.value = '未识别到条码'; return }
     form.isbn = isbn
 
@@ -258,6 +293,11 @@ function resetForm() {
  */
 function pickCover() {
   if (coverInput.value) coverInput.value.click()
+}
+
+/** 从相册/本地文件选封面（不强制调摄像头） */
+function pickCoverLocal() {
+  if (coverLocalInput.value) coverLocalInput.value.click()
 }
 
 function onCoverPicked(event) {
@@ -618,17 +658,22 @@ onMounted(async () => {
         <div class="notice" v-if="message">{{ message }}</div>
 
         <div v-if="!editing" class="title-search">
-          <label>按书名查询（可选）</label>
+          <label>按书名 / ISBN 查询（可选）</label>
           <div class="title-search-row">
             <input
               v-model="searchQuery"
-              placeholder="输入书名，带出作者、出版社等信息"
+              placeholder="输入书名或 10/13 位 ISBN，带出书目信息"
               @keyup.enter="searchByTitle"
             />
             <button class="btn" :disabled="searching || !searchQuery.trim()" @click="searchByTitle">
               {{ searching ? '查询中…' : '查询' }}
             </button>
           </div>
+          <button
+            class="btn title-use-text"
+            :disabled="!searchQuery.trim()"
+            @click="useSearchAsTitle"
+          >使用搜索内容作为书名</button>
           <div v-if="searchResults.length" class="title-results">
             <button
               v-for="(item, i) in searchResults" :key="i"
@@ -664,12 +709,17 @@ onMounted(async () => {
           </div>
           <div class="cover-pick-actions">
             <button class="btn" :disabled="busy" @click="pickCover">{{ form.cover_url ? '重拍封面' : '拍摄封面' }}</button>
+            <button class="btn" :disabled="busy" @click="pickCoverLocal">本地上传封面</button>
             <button v-if="form.cover_url" class="btn cover-remove" :disabled="busy" @click="removeCover">删除封面</button>
-            <span class="cover-pick-hint">用手机摄像头拍下书本封面</span>
+            <span class="cover-pick-hint">拍照或从相册/本地选一张图片</span>
           </div>
         </div>
         <input
           ref="coverInput" type="file" accept="image/*" capture="environment"
+          hidden @change="onCoverPicked"
+        />
+        <input
+          ref="coverLocalInput" type="file" accept="image/*"
           hidden @change="onCoverPicked"
         />
         <label>书名</label><input v-model="form.title" />
