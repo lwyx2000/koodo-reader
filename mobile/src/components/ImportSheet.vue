@@ -16,6 +16,8 @@ const busy = ref(false)
 const step = ref('menu')
 const message = ref('')
 const fileInput = ref(null)
+/** 拍封面：手机上直接调摄像头，桌面浏览器退化为选图片文件 */
+const coverInput = ref(null)
 /** 刚入库的那本：用于「取消保存」撤销和「修改信息」 */
 const savedBook = ref(null)
 const editing = ref(false)
@@ -185,6 +187,56 @@ function resetForm() {
     isbn: '', title: '', author: '', publisher: '', year: null, pages: null,
     cover_url: '', summary: ''
   })
+}
+
+/**
+ * 拍/选封面：input 带 capture="environment"，在手机上直接打开摄像头；
+ * 桌面浏览器 capture 不生效，就退化为从相册/文件系统选图。
+ * 拍到的原图可能好几 MB，先压到宽 400px 的 JPEG 再存，避免撑大同步记录。
+ */
+function pickCover() {
+  if (coverInput.value) coverInput.value.click()
+}
+
+function onCoverPicked(event) {
+  const file = event.target.files && event.target.files[0]
+  event.target.value = '' // 允许同一张照片重拍
+  if (!file) return
+  if (!/^image\//.test(file.type)) {
+    message.value = '请选择图片文件作为封面'
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    const img = new Image()
+    img.onload = () => {
+      const MAX_W = 400
+      const scale = Math.min(1, MAX_W / (img.width || MAX_W))
+      const w = Math.max(1, Math.round((img.width || MAX_W) * scale))
+      const h = Math.max(1, Math.round((img.height || 400) * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, w, h)
+      ctx.drawImage(img, 0, 0, w, h)
+      try {
+        form.cover_url = canvas.toDataURL('image/jpeg', 0.82)
+        message.value = '封面已拍好，保存后即可'
+      } catch (e) {
+        message.value = '封面处理失败，请重试'
+      }
+    }
+    img.onerror = () => { message.value = '无法读取这张图片' }
+    img.src = reader.result
+  }
+  reader.onerror = () => { message.value = '无法读取这张图片' }
+  reader.readAsDataURL(file)
+}
+
+function removeCover() {
+  form.cover_url = ''
 }
 
 function closeSheet() {
@@ -501,9 +553,35 @@ onMounted(async () => {
 
       <template v-else>
         <div class="notice" v-if="message">{{ message }}</div>
-        <div v-if="form.cover_url" class="scan-cover">
-          <img :src="api.coverUrl(form.cover_url)" alt="封面" @error="$event.target.style.display='none'" />
+        <div class="cover-pick">
+          <div class="cover-pick-preview">
+            <img
+              v-if="form.cover_url"
+              :src="api.coverUrl(form.cover_url)"
+              alt="封面"
+              @error="$event.target.style.display='none'"
+            />
+            <span v-else class="cover-pick-ph">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 8V5a2 2 0 0 1 2-2h3" />
+                <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+                <path d="M21 16v3a2 2 0 0 1-2 2h-3" />
+                <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+                <circle cx="12" cy="12" r="3.2" />
+              </svg>
+              <small>无封面</small>
+            </span>
+          </div>
+          <div class="cover-pick-actions">
+            <button class="btn" :disabled="busy" @click="pickCover">{{ form.cover_url ? '重拍封面' : '拍摄封面' }}</button>
+            <button v-if="form.cover_url" class="btn cover-remove" :disabled="busy" @click="removeCover">删除封面</button>
+            <span class="cover-pick-hint">用手机摄像头拍下书本封面</span>
+          </div>
         </div>
+        <input
+          ref="coverInput" type="file" accept="image/*" capture="environment"
+          hidden @change="onCoverPicked"
+        />
         <label>书名</label><input v-model="form.title" />
         <label>作者</label><input v-model="form.author" />
         <label>出版社</label><input v-model="form.publisher" />
