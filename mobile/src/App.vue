@@ -15,7 +15,7 @@ import { checkUpdate, downloadAndInstall, ignoreVersion } from './updater'
 import { haptic } from './haptics'
 import { theme, toggleTheme } from './theme'
 import { queueProgress, flushProgress } from './progress'
-import { statusForProgress } from './bookState'
+import { statusForProgress, effectiveStatus } from './bookState'
 import { toastText, hideToast } from './ui/toast'
 
 // 阅读器按需加载，避免 epub/pdf 解析库拖慢启动
@@ -649,6 +649,7 @@ onBeforeUnmount(() => {
       :book="selected"
       @close="selected = null; reload(); doSync(false)"
       @read="selected = null; openReader($event)"
+      @updated="reload()"
     />
 
     <Reader v-if="readerBook" :book="readerBook" @close="closeReader" @progress="onReaderProgress" />

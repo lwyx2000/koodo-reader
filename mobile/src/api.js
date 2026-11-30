@@ -86,6 +86,20 @@ export const api = {
     ),
   /** 撤销刚入库的书（服务端置 deleted） */
   removeBook: (id) => request('/api/books/' + encodeURIComponent(id), { method: 'DELETE' }, 8000),
+  /** 从 EPUB 文件里补书名/作者/出版社/封面，只填空字段、不覆盖手填内容 */
+  enrichBook: (id) =>
+    request('/api/books/' + encodeURIComponent(id) + '/enrich', {}, 30000),
+  /** 批量补信息：mode=missing 只补缺的，limit 单次上限 */
+  enrichAll: (mode = 'missing', limit = 50) =>
+    request(
+      '/api/books/batch/enrich',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, limit })
+      },
+      60000
+    ),
   fileUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename),
   downloadUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename) + '?download=1',
   apkUrl: (filename) => getBase() + '/download/' + encodeURIComponent(filename || 'book-library-debug.apk'),

@@ -24,6 +24,7 @@ const testing = ref(false)
 const info = ref(null)
 const checking = ref(false)
 const updating = ref(false)
+const enriching = ref(false)
 const uploads = ref(0)
 const autoSync = ref(localStorage.getItem('booklib.autoSync') !== 'off')
 const bookCache = ref({ count: 0, bytes: 0 })
@@ -157,6 +158,39 @@ function openPc() {
   else window.open(pcUrl.value, '_blank')
 }
 
+/** 批量从 EPUB 文件补书名/作者/出版社/封面，多轮处理直到补全 */
+async function enrichAllMeta() {
+  if (enriching.value) return
+  enriching.value = true
+  setBusy('准备补全…')
+  try {
+    let total = 0
+    let failed = 0
+    let first = true
+    for (let round = 0; round < 20; round += 1) {
+      const res = await api.enrichAll('missing', 50)
+      if (first) {
+        if (!res.total) {
+          flash('没有需要补信息的书，封面已经很齐')
+          return
+        }
+        first = false
+      }
+      total += res.updated || 0
+      failed += res.failed || 0
+      setBusy(`同步中 ${Math.min(res.scanned || 0, res.total || 0)}/${res.total || 0}…`)
+      if (!res.remaining) break
+    }
+    emit('refresh')
+    emit('sync')
+    flash(total ? `已补全 ${total} 本${failed ? `（${failed} 本失败）` : ''}` : '文件里的信息与现有记录一致', 5000)
+  } catch (e) {
+    flash('批量补全失败：' + (e.message || '请确认已连接后端'))
+  } finally {
+    enriching.value = false
+  }
+}
+
 async function resetLocal() {
   if (!confirm('清空本机缓存？\n\n会删除本机离线副本并重新从后端拉取，不会删除服务器上的书。')) return
   await clearLocalData()
@@ -284,6 +318,14 @@ onMounted(async () => {
         <i></i>
       </label>
       <button class="btn primary" style="width: 100%; margin-top: 12px" @click="emit('sync')">立即同步</button>
+      <button
+        class="btn"
+        style="width: 100%; margin-top: 8px"
+        :disabled="enriching"
+        title="从 EPUB 文件里补书名、作者、出版社与封面，只填空缺，不影响已有信息"
+        @click="enrichAllMeta"
+      >{{ enriching ? '补全中…' : '批量补全书籍信息' }}</button>
+      <p class="muted" style="margin: 8px 0 0">批量补全会读取服务器上的 EPUB 文件，书名、作者、出版社等只补空缺，不会覆盖你已填的内容。</p>
     </div>
 
     <h3>阅读与外观</h3>

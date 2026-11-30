@@ -1,11 +1,12 @@
 <script setup>
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { api } from '../api'
 import { saveBook, deleteBook } from '../db'
 import { effectiveStatus } from '../bookState'
+import { showToast } from '../ui/toast'
 
 const props = defineProps({ book: { type: Object, required: true } })
-const emit = defineEmits(['close', 'read'])
+const emit = defineEmits(['close', 'read', 'updated'])
 
 const form = reactive({
   ...props.book,
@@ -13,6 +14,37 @@ const form = reactive({
   status: props.book.status || effectiveStatus(props.book),
   tagText: (props.book.tags || []).join('、')
 })
+const syncing = ref(false)
+
+/** 从 EPUB 文件里读书名/作者/出版社和封面，只补空缺、不覆盖手填字段 */
+async function syncMeta() {
+  if (syncing.value || !form.filename) return
+  syncing.value = true
+  try {
+    const res = await api.enrichBook(form.id)
+    if (res.error) {
+      showToast(res.error)
+      return
+    }
+    const updated = res.updated || {}
+    const names = { title: '书名', author: '作者', publisher: '出版社', cover_url: '封面' }
+    const filled = Object.keys(updated).map((k) => names[k] || k)
+    // 服务端已改好并返回最新记录：本地直接落库但不入同步队列，
+    // 避免待推送的旧副本反向覆盖服务端结果。
+    const latest = res.book || { ...form, ...updated }
+    await saveBook(latest, false)
+    for (const k of ['title', 'author', 'publisher', 'cover_url']) {
+      if (k in latest) form[k] = latest[k]
+    }
+    form.tagText = (latest.tags || []).join('、')
+    emit('updated', latest)
+    showToast(filled.length ? '已更新：' + filled.join('、') : (res.message || '信息已经是最新的'))
+  } catch (e) {
+    showToast('同步失败：' + (e.message || '请确认已连接后端'))
+  } finally {
+    syncing.value = false
+  }
+}
 
 function formatSize(bytes) {
   const n = Number(bytes || 0)
@@ -122,6 +154,13 @@ function remove() {
     <div class="detail-footer">
       <button v-if="form.type === 'ebook' && form.filename" class="btn primary" @click="startRead">开始阅读</button>
       <button class="btn" @click="save">保存</button>
+      <button
+        v-if="form.type === 'ebook' && form.filename"
+        class="btn"
+        :disabled="syncing"
+        title="从 EPUB 文件里读取书名、作者、出版社与封面，只填补空缺"
+        @click="syncMeta"
+      >{{ syncing ? '同步中…' : '同步封面信息' }}</button>
       <a v-if="form.type === 'ebook' && form.filename" class="btn" :href="api.downloadUrl(form.filename)" download>下载</a>
     </div>
   </div>
