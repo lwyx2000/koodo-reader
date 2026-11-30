@@ -9,7 +9,7 @@ import FilterRow from './components/FilterRow.vue'
 import BookDetail from './views/BookDetail.vue'
 import { allBooks, pendingCounts, saveBook } from './db'
 import brandLogo from './assets/logo-shijuan.png'
-import { bootstrap, syncNow, ping } from './sync'
+import { bootstrap, syncNow } from './sync'
 import { api, getBase } from './api'
 import { checkUpdate, downloadAndInstall, ignoreVersion } from './updater'
 import { haptic } from './haptics'
@@ -162,13 +162,10 @@ async function doSync(manual = true) {
   syncing.value = true
   if (manual) status.value = '同步中…'
   try {
-    const reachable = await ping()
-    online.value = reachable
-    if (!reachable) {
-      if (manual) status.value = '离线，已使用本机缓存'
-      return
-    }
+    // 不再每次同步前单独 ping：syncNow 本身就会访问后端，成功即在线，失败即离线，
+    // 省掉一次多余的 health 请求。连接探测只在首页加载时随这次同步发生。
     const result = await syncNow()
+    online.value = true
     lastSyncLocal.value = new Date().toISOString()
     pendingLeft.value = result.pending
     await reload()
@@ -181,7 +178,7 @@ async function doSync(manual = true) {
     if (manual) status.value = result.pending ? `已同步，${result.pending} 项待上传` : '已与后端同步'
   } catch (e) {
     online.value = false
-    if (manual) status.value = '同步失败：' + (e.message || '网络异常')
+    if (manual) status.value = '离线，已使用本机缓存'
   } finally {
     syncing.value = false
     setTimeout(() => (status.value = ''), 2600)
@@ -405,22 +402,11 @@ function measureNav() {
   if (h > 0) document.documentElement.style.setProperty('--navh', h + 'px')
 }
 
-/* ---------- 自动同步 ---------- */
-let syncTimer = null
-
-function tick() {
-  if (document.visibilityState !== 'visible' || refreshing.value || syncing.value) return
-  if (localStorage.getItem('booklib.autoSync') === 'off') return
-  doSync(false)
-}
-
-function onVisible() {
-  if (document.visibilityState === 'visible') doSync(false)
-}
-
+/* ---------- 同步：只在首页加载时请求一次后端 ---------- */
 onMounted(async () => {
   await bootstrap()
   await reload()
+  // 连接探测 + 同步合并为首页加载时的这一次请求；不再定时轮询，也不随切后台/回前台重复请求。
   doSync(false)
   const info = await checkUpdate()
   if (info) updateInfo.value = info
@@ -443,18 +429,14 @@ onMounted(async () => {
   document.addEventListener('touchstart', onEdgeStart, { passive: true })
   document.addEventListener('touchmove', onEdgeMove, { passive: true })
   document.addEventListener('touchend', onEdgeEnd)
-  document.addEventListener('visibilitychange', onVisible)
-  syncTimer = setInterval(tick, 60000)
 })
 
 onBeforeUnmount(() => {
-  if (syncTimer) clearInterval(syncTimer)
   if (navObserver) navObserver.disconnect()
   else window.removeEventListener('resize', measureNav)
   document.removeEventListener('touchstart', onEdgeStart)
   document.removeEventListener('touchmove', onEdgeMove)
   document.removeEventListener('touchend', onEdgeEnd)
-  document.removeEventListener('visibilitychange', onVisible)
 })
 </script>
 
