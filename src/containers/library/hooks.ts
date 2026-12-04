@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getStats, listBooks } from "../../services/libraryApi";
+import { getStats, listBooks, listDeletedBooks } from "../../services/libraryApi";
 import type { LibraryStats, ServerBook } from "../../services/libraryApi";
 
 export function useServerBooks(type: "ebook" | "physical" | "all" = "all") {
@@ -39,6 +39,41 @@ export function useServerBooks(type: "ebook" | "physical" | "all" = "all") {
   }, [reload]);
 
   return { books, loading, error, reload, setBooks, updatedAt };
+}
+
+/** 回收站：读取被软删除的书 */
+export function useDeletedBooks() {
+  const [books, setBooks] = useState<ServerBook[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const reload = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const data = await listDeletedBooks();
+      if (!mounted.current) return;
+      setBooks(data.books || []);
+      setError("");
+    } catch (e) {
+      if (mounted.current) setError((e as any)?.message || "无法读取回收站");
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    reload(false);
+  }, [reload]);
+
+  return { books, loading, error, reload };
 }
 
 export function useStats() {

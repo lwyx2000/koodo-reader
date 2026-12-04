@@ -1,5 +1,6 @@
 import EbookPage from "../containers/library/EbookPage";
 import PhysicalPage from "../containers/library/PhysicalPage";
+import RecycleBinPage from "../containers/library/RecycleBinPage";
 import StatsPage from "../containers/library/StatsPage";
 import MePage from "../containers/library/MePage";
 import LoadingPage from "../containers/loadingPage";
@@ -9,6 +10,8 @@ import LoadingPage from "../containers/loadingPage";
 export const routes = [
   { path: "/manager/ebooks", component: EbookPage },
   { path: "/manager/physical", component: PhysicalPage },
+  { path: "/manager/recycle", component: RecycleBinPage },
+  { path: "/manager/trash", component: RecycleBinPage },
   { path: "/manager/summary", component: StatsPage },
   { path: "/manager/me", component: MePage },
   { path: "/manager/home", component: EbookPage },

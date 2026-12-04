@@ -29,10 +29,4 @@ export const emptyList = [
     main: "Empty shelf",
     sub: "Move your mouse on top of any book, then click the more icon to add the book to the shelf",
   },
-
-  {
-    mode: "trash",
-    main: "Empty recycle bin",
-    sub: "The deleted books will show up here",
-  },
 ];

@@ -10,6 +10,11 @@ export const sideMenu = [
     mode: "physical",
   },
   {
+    name: "Recycle Bin",
+    icon: "trash-line",
+    mode: "recycle",
+  },
+  {
     name: "Summary",
     icon: "grid",
     mode: "summary",

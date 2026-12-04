@@ -1025,6 +1025,79 @@ def safe_path(filename):
     return os.path.join(DATA_DIR, name)
 
 
+# ---- 回收站（软删除的复原 / 彻底删除）---------------------------------------
+
+def deleted_books():
+    """列出回收站里软删除的书，带进度。"""
+    with DB_LOCK:
+        rows = db.execute(
+            "SELECT * FROM books WHERE deleted=1 ORDER BY updated_at DESC"
+        ).fetchall()
+    return [row_to_book(r) for r in rows]
+
+
+def restore_books(ids):
+    """把给定的书从回收站复原（deleted=0）。返回实际复原的 id。"""
+    applied = []
+    if not isinstance(ids, list):
+        return applied
+    ts = now_iso()
+    with DB_LOCK:
+        for bid in ids:
+            bid = str(bid)
+            cur = db.execute(
+                "UPDATE books SET deleted=0, updated_at=? WHERE id=? AND deleted=1",
+                (ts, bid),
+            )
+            if cur.rowcount:
+                applied.append(bid)
+        if applied:
+            db.commit()
+    return applied
+
+
+def purge_books(ids):
+    """彻底删除：抹掉数据库记录 + 服务器上的电子书文件与封面。返回实际删除的 id。"""
+    purged = []
+    if not isinstance(ids, list):
+        return purged
+    with DB_LOCK:
+        for bid in ids:
+            bid = str(bid)
+            row = db.execute(
+                "SELECT * FROM books WHERE id=? AND deleted=1", (bid,)
+            ).fetchone()
+            if not row:
+                continue
+            r = row_to_book(row)
+            # 电子书文件（只在服务器 DATA_DIR 里，删掉不可恢复）
+            fn = r.get("filename")
+            if fn:
+                fp = safe_path(fn)
+                if fp and os.path.isfile(fp):
+                    try:
+                        os.remove(fp)
+                    except OSError:
+                        pass
+            # 本地封面文件（路径形如 /api/covers/xxx.ext）
+            cover = r.get("cover_url") or ""
+            if cover.startswith("/api/covers/"):
+                cname = os.path.basename(urllib.parse.unquote(cover[len("/api/covers/"):]))
+                if cname and cname not in (".", ".."):
+                    cp = os.path.join(COVER_DIR, cname)
+                    if os.path.isfile(cp):
+                        try:
+                            os.remove(cp)
+                        except OSError:
+                            pass
+            db.execute("DELETE FROM books WHERE id=?", (bid,))
+            db.execute("DELETE FROM progress WHERE book_id=?", (bid,))
+            purged.append(bid)
+        if purged:
+            db.commit()
+    return purged
+
+
 # ---- EPUB 元数据与封面提取 -------------------------------------------------
 # 只读文件本身，不联网。OPF 的命名空间各家写法不一，统一按 localname 匹配。
 
@@ -1325,6 +1398,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/health", "/api/stats", "/api/app/version",
                     "/api/books", "/api/books/batch/enrich", "/api/books/{id}/enrich",
                     "/api/books/find", "/api/books/import",
+                    "/api/recycle", "/api/recycle/restore", "/api/recycle/purge",
                     "/api/progress", "/api/isbn/{isbn}", "/api/search/title?q={书名}",
                     "/api/files/{filename}", "/download"
                 ],
@@ -1356,6 +1430,12 @@ class Handler(BaseHTTPRequestHandler):
             with DB_LOCK:
                 rows = db.execute(sql, args).fetchall()
             return send_json(self, 200, {"books": attach_progress([row_to_book(r) for r in rows]), "serverTime": now_iso()})
+
+        if path == "/api/recycle":
+            return send_json(self, 200, {
+                "books": attach_progress(deleted_books()),
+                "serverTime": now_iso(),
+            })
 
         if path == "/api/progress":
             since = (query.get("since") or [""])[0]
@@ -1469,6 +1549,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+
+        # 回收站：复原与彻底删除。ids 来自 body，单个 id 也接受。
+        if path in ("/api/recycle/restore", "/api/recycle/purge"):
+            body = self.read_json()
+            ids = body.get("ids")
+            if ids is None and body.get("id") is not None:
+                ids = [body.get("id")]
+            if not isinstance(ids, list):
+                return send_json(self, 400, {"error": "ids must be a list"})
+            if path.endswith("/restore"):
+                applied = restore_books(ids)
+                return send_json(self, 200, {"applied": applied, "serverTime": now_iso()})
+            purged = purge_books(ids)
+            return send_json(self, 200, {"purged": purged, "serverTime": now_iso()})
 
         if path == "/api/books" or path == "/api/sync":
             body = self.read_json()

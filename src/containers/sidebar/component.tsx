@@ -11,10 +11,11 @@ const ROUTE_MAP: Record<string, string> = {
   favorite: "ebooks",
   note: "ebooks",
   digest: "ebooks",
-  trash: "ebooks",
+  trash: "recycle",
   empty: "ebooks",
   ebooks: "ebooks",
   physical: "physical",
+  recycle: "recycle",
   summary: "summary",
   me: "me",
 };

@@ -75,7 +75,8 @@ pipeline {
                     ssh -o StrictHostKeyChecking=no sos@192.168.3.53 "mkdir -p $DEPLOY_DIR"
                     tar czf /tmp/koodo-src.tgz \
                       Dockerfile Dockerfile.server nginx.conf docker-compose.yml .dockerignore \
-                      build/ server/index.js server/package.json server/package-lock.json server/scripts/
+                      build/ server/index.js server/package.json server/package-lock.json server/scripts/ \
+                      server/server.py server/Dockerfile deploy/docker-compose.yml
                     scp -o StrictHostKeyChecking=no /tmp/koodo-src.tgz \
                       sos@192.168.3.53:$DEPLOY_DIR/koodo-src.tgz
                     ssh -o StrictHostKeyChecking=no sos@192.168.3.53 \
@@ -105,8 +106,17 @@ pipeline {
                         mkdir -p /mnt/mydatac/book-library-apk
                         docker compose build
                         docker compose up -d --force-recreate --remove-orphans
+
+                        # 8102 Python 书库 API（回收站 restore/purge 等接口在这里），独立 compose 项目
+                        cd deploy
+                        docker compose build book-library-api
+                        docker compose up -d --force-recreate book-library-api
+                        cd ..
+
                         echo "--- running containers ---"
                         docker compose ps
+                        echo "--- book-library-api ---"
+                        docker compose -f deploy/docker-compose.yml ps
                     '
                 '''
             }
@@ -117,10 +127,10 @@ pipeline {
                 sh '''
                     set -e
                     for i in $(seq 1 30); do
-                      code=$(ssh -o StrictHostKeyChecking=no sos@192.168.3.53 \
-                        "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8101/api/health || true")
-                      echo "verify try $i: HTTP $code"
-                      [ "$code" = "200" ] && exit 0
+                      codes=$(ssh -o StrictHostKeyChecking=no sos@192.168.3.53 \
+                        "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8101/api/health; echo -n ' '; curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8102/api/health || true")
+                      echo "verify try $i: web/api HTTP $codes"
+                      [ "$codes" = "200 200" ] && exit 0
                       sleep 3
                     done
                     echo "verify failed"

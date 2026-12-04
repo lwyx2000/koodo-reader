@@ -150,6 +150,16 @@ body.sj-focus .manager > .header {
   background: transparent;
 }
 
+.sj-btn.danger {
+  color: #9c3d28;
+  border-color: rgba(156, 61, 40, 0.35);
+}
+
+.sj-btn.danger:hover {
+  border-color: rgba(156, 61, 40, 0.6);
+  box-shadow: 0 8px 20px rgba(156, 61, 40, 0.18);
+}
+
 .sj-btn.sm {
   height: 32px;
   padding: 0 12px;
@@ -315,6 +325,22 @@ body.sj-focus .manager > .header {
 
 .sj-card-actions .sj-btn.danger {
   color: #9c3d28;
+}
+
+/* 回收站等需要常显操作的卡片：按钮排在卡片底部，不做悬浮遮罩 */
+.sj-card-actions.sj-actions-static {
+  position: static;
+  background: none;
+  opacity: 1;
+  transform: none;
+  padding: 0;
+  margin-top: auto;
+}
+
+.sj-card-actions.sj-actions-static .sj-btn {
+  background: var(--dr-paper-raised);
+  border-color: var(--dr-line);
+  height: 34px;
 }
 
 .sj-card-title {

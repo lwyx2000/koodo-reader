@@ -128,6 +128,27 @@ export function deleteBook(id: string) {
   });
 }
 
+/** 回收站：列出被软删除（移除）的书 */
+export function listDeletedBooks() {
+  return request<{ books: ServerBook[]; serverTime: string }>(`/recycle`);
+}
+
+/** 回收站：复原一批书（deleted=0） */
+export function restoreBooks(ids: string[]) {
+  return request<{ applied: string[] }>(`/recycle/restore`, {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
+/** 回收站：彻底删除一批书（抹掉记录并删除服务器上的文件，不可恢复） */
+export function purgeBooks(ids: string[]) {
+  return request<{ purged: string[] }>(`/recycle/purge`, {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
 export function lookupIsbn(isbn: string) {
   return request<Partial<ServerBook> & { error?: string }>(
     `/isbn/${encodeURIComponent(isbn)}`
