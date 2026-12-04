@@ -1,7 +1,7 @@
 <script setup>
-import { computed } from 'vue'
-import { api } from '../api'
+import { computed, toRef } from 'vue'
 import { effectiveStatus, isReading as bookIsReading, progressPct } from '../bookState'
+import { useCoverSrc } from '../reader/coverSource'
 
 const props = defineProps({
   book: { type: Object, required: true },
@@ -35,15 +35,18 @@ const progressLabel = computed(() => {
 })
 
 const tags = computed(() => (props.book.tags || []).slice(0, 2))
+
+// 封面优先读本机缓存，离线也能显示；api 已从模板移除，改由 composable 解析
+const coverSrc = useCoverSrc(() => props.book.cover_url)
 </script>
 
 <template>
   <div class="book-tile" @click="$emit('open', book)">
     <div class="tile-cover" :class="{ 'is-reading': reading }">
       <img
-        v-if="book.cover_url"
+        v-if="coverSrc"
         class="tile-img"
-        :src="api.coverUrl(book.cover_url)"
+        :src="coverSrc"
         alt=""
         loading="lazy"
       />

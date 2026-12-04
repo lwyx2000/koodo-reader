@@ -1,4 +1,5 @@
 import { api } from './api'
+import { cacheCover } from './reader/coverSource'
 import {
   allBooks,
   getBook,
@@ -59,7 +60,15 @@ export async function syncNow() {
     const mine = local.get(book.id)
     if (pendingIds.has(book.id)) continue
     if (mine && (mine.updated_at || '') > (book.updated_at || '')) continue
+    // 进度以「读得最远」为准：服务端书目覆盖下来时，别用较短的进度倒退本机记录。
+    if (mine && Number(mine.progress || 0) > Number(book.progress || 0)) {
+      book.progress = mine.progress
+      book.progress_at = mine.progress_at
+      book.progress_location = mine.progress_location
+    }
     await saveBook(book, false)
+    // 联网同步到的封面顺手缓存一份，离线也能显示（不阻塞同步）
+    if (book.cover_url) cacheCover(book.cover_url).catch(() => {})
     summary.pulled++
   }
 
@@ -71,11 +80,13 @@ export async function syncNow() {
     for (const item of progressRes.progress || []) {
       const mine = await getBook(item.book_id)
       if (!mine || mine.deleted) continue
-      if ((mine.progress_at || '') >= item.updated_at) continue
+      // 只认更长的进度：服务端进度不如本机（或相当）时不覆盖，避免把本机进度拉回去。
+      const remotePct = Math.round(Number(item.percentage || 0) * 100) / 100
+      if (remotePct <= Number(mine.progress || 0)) continue
       await saveBook(
         {
           ...mine,
-          progress: Math.round(Number(item.percentage || 0) * 100) / 100,
+          progress: remotePct,
           progress_at: item.updated_at,
           progress_location: item.location || null
         },

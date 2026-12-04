@@ -1649,15 +1649,21 @@ class Handler(BaseHTTPRequestHandler):
                     if location is not None and not isinstance(location, str):
                         location = json.dumps(location, ensure_ascii=False)
                     existing = db.execute(
-                        "SELECT updated_at FROM progress WHERE book_id=?", (bid,)
+                        "SELECT percentage, location, updated_at FROM progress WHERE book_id=?", (bid,)
                     ).fetchone()
-                    if existing and existing["updated_at"] and existing["updated_at"] > ts:
-                        continue  # 别的端有更新的记录，保留它
+                    # 进度以「读得最远」为准，不用更新时间判断：短进度不能覆盖长进度。
+                    # 只有上报进度更大，或进度相同但阅读位置有变化时，才更新。
+                    if existing:
+                        old_pct = float(existing["percentage"] or 0)
+                        old_loc = existing["location"]
+                        if pct < old_pct or (pct == old_pct and (location or None) == (old_loc or None)):
+                            applied.append(bid)  # 未采纳但已处理，让客户端清掉队列
+                            continue
                     db.execute(
                         "INSERT INTO progress(book_id,percentage,location,updated_at) VALUES(?,?,?,?) "
                         "ON CONFLICT(book_id) DO UPDATE SET percentage=excluded.percentage,"
                         "location=excluded.location,updated_at=excluded.updated_at",
-                        (bid, pct, location, ts),
+                        (bid, max(pct, float(existing["percentage"] or 0)) if existing else pct, location, ts),
                     )
                     applied.append(bid)
                 db.commit()

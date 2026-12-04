@@ -7,6 +7,7 @@ import { ping } from '../sync'
 import { haptic } from '../haptics'
 import { theme, toggleTheme } from '../theme'
 import { cacheSummary, clearAllCache } from '../reader/bookSource'
+import { clearCoverCache } from '../reader/coverSource'
 import brandLogo from '../assets/logo-shijuan.png'
 
 const props = defineProps({
@@ -200,8 +201,9 @@ async function resetLocal() {
 }
 
 async function clearBookCache() {
-  if (!confirm('清空已缓存的电子书文件？\n\n下次阅读时重新从服务器下载，不会影响书库记录。')) return
+  if (!confirm('清空已缓存的电子书文件与封面？\n\n下次打开时重新从服务器下载，不会影响书库记录。')) return
   await clearAllCache()
+  await clearCoverCache()
   await refreshBookCache()
   flash('阅读缓存已清空')
   haptic(8)

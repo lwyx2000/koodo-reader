@@ -4,6 +4,7 @@ import { api } from '../api'
 import { saveBook, deleteBook } from '../db'
 import { effectiveStatus } from '../bookState'
 import { showToast } from '../ui/toast'
+import { useCoverSrc } from '../reader/coverSource'
 
 const props = defineProps({ book: { type: Object, required: true } })
 const emit = defineEmits(['close', 'read', 'updated'])
@@ -14,6 +15,7 @@ const form = reactive({
   status: props.book.status || effectiveStatus(props.book),
   tagText: (props.book.tags || []).join('、')
 })
+const coverSrc = useCoverSrc(() => form.cover_url)
 const syncing = ref(false)
 
 /** 从 EPUB 文件里读书名/作者/出版社和封面，只补空缺、不覆盖手填字段 */
@@ -98,7 +100,7 @@ function remove() {
     </div>
 
     <div class="detail-body">
-      <img v-if="form.cover_url" class="detail-cover" :src="api.coverUrl(form.cover_url)" alt="" />
+      <img v-if="coverSrc" class="detail-cover" :src="coverSrc" alt="" />
 
       <div class="settings-card">
         <div class="type-row">

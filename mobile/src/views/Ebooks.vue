@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { cacheBook, isCached, removeCache } from '../reader/bookSource'
+import { cacheCover } from '../reader/coverSource'
 import { FORMAT_LABEL, detectFormat, isReadable } from '../reader/formats'
 import BookTile from '../components/BookTile.vue'
 import { showToast } from '../ui/toast'
@@ -56,6 +57,8 @@ async function download(book) {
   showToast('正在下载…', 10000)
   try {
     await cacheBook(book.filename)
+    // 顺带把封面也缓存下来，离线书架/详情不再裂图（失败不影响书本体下载）
+    if (book.cover_url) cacheCover(book.cover_url).catch(() => {})
     cached.value = { ...cached.value, [book.filename]: true }
     haptic(10)
     showToast(`已下载《${book.title}》，断网也能看`)

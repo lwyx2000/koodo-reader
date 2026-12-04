@@ -1,8 +1,10 @@
 {
   "name": "shijuan-mobile",
-  "version": "1.5.20",
-  "androidVersionCode": 26,
+  "version": "1.5.21",
+  "androidVersionCode": 27,
   "androidReleaseNotes": [
+    "封面加入离线缓存：联网看过一次后，断网也能显示封面",
+    "阅读进度改为「读得最远的为准」：多设备间不再被较旧的进度覆盖",
     "封面支持从相册/本地上传，不必只能拍照",
     "扫码页点「手动录入」直接进入拍照/查询表单，不再弹 ISBN 数字框",
     "书名查询框同时支持输入 ISBN 精确查询，并加「使用搜索内容作为书名」按钮",
