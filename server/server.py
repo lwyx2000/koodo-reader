@@ -121,6 +121,12 @@ db.executescript(
         location TEXT,
         updated_at TEXT NOT NULL
     );
+    -- 墓碑：已被彻底删除的 book id。App 离线删除的记录在 purge 之后才同步上来时，
+    -- 靠这张表拦住，避免 apply_changes 把它当成新删除、在回收站重建幽灵记录。
+    CREATE TABLE IF NOT EXISTS tombstones (
+        book_id TEXT PRIMARY KEY,
+        purged_at TEXT NOT NULL
+    );
     -- 第三方接口的每日调用量（showapi 每天 100 次，用完就跳过）
     CREATE TABLE IF NOT EXISTS api_quota (
         name TEXT NOT NULL,
@@ -226,6 +232,11 @@ def apply_changes(changes):
             bid = b.get("id") or str(uuid.uuid4())
             ts = b.get("updated_at") or now_iso()
             existing = db.execute("SELECT updated_at FROM books WHERE id=?", (bid,)).fetchone()
+            # 墓碑命中：这本书已被彻底删除且文件已抹掉。忽略这条迟到的变更，
+            # 但仍把它算进 applied，让客户端把这条从同步队列里清掉，避免反复重试。
+            if db.execute("SELECT 1 FROM tombstones WHERE book_id=?", (bid,)).fetchone():
+                applied.append(bid)
+                continue
             if op == "delete":
                 if not existing:
                     db.execute(
@@ -1070,28 +1081,45 @@ def purge_books(ids):
             if not row:
                 continue
             r = row_to_book(row)
-            # 电子书文件（只在服务器 DATA_DIR 里，删掉不可恢复）
+            # 电子书文件（只在服务器 DATA_DIR 里，删掉不可恢复）。
+            # 只有当没有别的在用书还引用同一文件名时才删——软删除的书不参与判重，
+            # 同名文件可能被后来重新导入的书复用，贸然删会误伤那本书的文件。
             fn = r.get("filename")
             if fn:
-                fp = safe_path(fn)
-                if fp and os.path.isfile(fp):
-                    try:
-                        os.remove(fp)
-                    except OSError:
-                        pass
-            # 本地封面文件（路径形如 /api/covers/xxx.ext）
-            cover = r.get("cover_url") or ""
-            if cover.startswith("/api/covers/"):
-                cname = os.path.basename(urllib.parse.unquote(cover[len("/api/covers/"):]))
-                if cname and cname not in (".", ".."):
-                    cp = os.path.join(COVER_DIR, cname)
-                    if os.path.isfile(cp):
+                still_used = db.execute(
+                    "SELECT 1 FROM books WHERE id<>? AND deleted=0 AND filename=? LIMIT 1",
+                    (bid, fn),
+                ).fetchone()
+                if not still_used:
+                    fp = safe_path(fn)
+                    if fp and os.path.isfile(fp):
                         try:
-                            os.remove(cp)
+                            os.remove(fp)
                         except OSError:
                             pass
+            # 本地封面文件（路径形如 /api/covers/xxx.ext），按 ISBN 命名，
+            # 同 ISBN 的多本书共用一张，删之前确认没有别的书还在用。
+            cover = r.get("cover_url") or ""
+            if cover.startswith("/api/covers/"):
+                still_used = db.execute(
+                    "SELECT 1 FROM books WHERE id<>? AND deleted=0 AND cover_url=? LIMIT 1",
+                    (bid, cover),
+                ).fetchone()
+                if not still_used:
+                    cname = os.path.basename(urllib.parse.unquote(cover[len("/api/covers/"):]))
+                    if cname and cname not in (".", ".."):
+                        cp = os.path.join(COVER_DIR, cname)
+                        if os.path.isfile(cp):
+                            try:
+                                os.remove(cp)
+                            except OSError:
+                                pass
             db.execute("DELETE FROM books WHERE id=?", (bid,))
             db.execute("DELETE FROM progress WHERE book_id=?", (bid,))
+            db.execute(
+                "INSERT OR REPLACE INTO tombstones(book_id, purged_at) VALUES(?,?)",
+                (bid, now_iso()),
+            )
             purged.append(bid)
         if purged:
             db.commit()

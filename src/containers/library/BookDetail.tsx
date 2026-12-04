@@ -112,9 +112,7 @@ export default function BookDetail({
   };
 
   const handleDelete = async () => {
-    const tip = isPhysical
-      ? `确定要从书库移除《${book.title}》吗？`
-      : `确定要从书库移除《${book.title}》吗？文件也会一并删除。`;
+    const tip = `确定要从书库移除《${book.title}》吗？移除后可在回收站复原。`;
     if (!window.confirm(tip)) return;
     try {
       await deleteBook(book.id);
