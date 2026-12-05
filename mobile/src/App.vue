@@ -7,6 +7,7 @@ import Me from './views/Me.vue'
 import ImportSheet from './components/ImportSheet.vue'
 import FilterRow from './components/FilterRow.vue'
 import BookDetail from './views/BookDetail.vue'
+import SearchPage from './views/SearchPage.vue'
 import { allBooks, pendingCounts, saveBook } from './db'
 import brandLogo from './assets/logo-shijuan.png'
 import { bootstrap, syncNow, ping } from './sync'
@@ -40,6 +41,8 @@ const lastSyncLocal = ref('')
 const serverTotal = ref(null)
 
 const searchOpen = ref(false)
+// 汇总 / 我的页的搜索：整页搜索，跨电子书和实体书
+const searchPageOpen = ref(false)
 const query = ref('')
 const searchInput = ref(null)
 const sortMode = ref('recent')
@@ -229,6 +232,13 @@ function dismissUpdate() {
 }
 
 function toggleSearch() {
+  // 书架页保留原来的页内筛选；汇总 / 我的页没有书格，改成打开全库搜索页
+  if (!isListTab.value) {
+    searchOpen.value = false
+    query.value = ''
+    searchPageOpen.value = true
+    return
+  }
   searchOpen.value = !searchOpen.value
   if (searchOpen.value) {
     nextTick(() => searchInput.value && searchInput.value.focus())
@@ -331,6 +341,10 @@ function goBack() {
     searchOpen.value = false
     return true
   }
+  if (searchPageOpen.value) {
+    searchPageOpen.value = false
+    return true
+  }
   if (active.value !== 'ebook') {
     active.value = 'ebook'
     return true
@@ -376,7 +390,7 @@ let edgeStart = null
 
 function onEdgeStart(e) {
   if (e.touches.length !== 1) return
-  if (!showImport.value && !selected.value && active.value === 'ebook' && !searchOpen.value) return
+  if (!showImport.value && !selected.value && !searchPageOpen.value && active.value === 'ebook' && !searchOpen.value) return
   const t = e.touches[0]
   if (t.clientX > 28) return
   edgeStart = { x: t.clientX, y: t.clientY }
@@ -635,6 +649,13 @@ onBeforeUnmount(() => {
         <span>{{ tab.label }}</span>
       </button>
     </nav>
+
+    <SearchPage
+      v-if="searchPageOpen"
+      :books="activeBooks"
+      @close="searchPageOpen = false"
+      @open="openBook"
+    />
 
     <ImportSheet
       v-if="showImport"
