@@ -520,6 +520,31 @@ function emitProgress(loc) {
    位置，比按脊索引估算直观，也不会因为定位表采样粒度粗而卡住不动。 */
 let maxScrollSeen = 0
 
+/**
+ * 当前可见内容最多能算到全书多少。
+ * epub.js 已经按字符算好了 currentLocation().end.percentage（这一章结束处的位置），
+ * 拿它当上限即可：连续滚动是边滚边长高的，刚打开时只有前一两个章节、后面的章节
+ * 还是估算高度，这时「滚到已加载部分的底部」会被除成很高的比例，甚至直接算成
+ * 100%（整本书变成「已读完」，而且服务端进度只增不减，永远退不回来）。
+ */
+function chapterCap() {
+  try {
+    const cur = rendition && rendition.currentLocation()
+    const end = cur && cur.end
+    if (!end) return null
+    if (typeof end.percentage === 'number' && isFinite(end.percentage)) {
+      return Math.min(0.999, Math.max(0, end.percentage))
+    }
+    const items = spineItems()
+    if (items.length > 1 && typeof end.index === 'number' && end.index < items.length - 1) {
+      return Math.min(0.999, (end.index + 1) / items.length)
+    }
+  } catch (e) {
+    /* 没有定位表就退回原始比例 */
+  }
+  return null
+}
+
 function pctFromScroll() {
   const m = rendition && rendition.manager
   const c = m && m.container
@@ -528,7 +553,10 @@ function pctFromScroll() {
   maxScrollSeen = Math.max(maxScrollSeen, c.scrollHeight)
   const max = maxScrollSeen - c.clientHeight
   if (max <= 0) return 0
-  return Math.min(1, Math.max(0, c.scrollTop / max))
+  let pct = Math.min(1, Math.max(0, c.scrollTop / max))
+  const cap = chapterCap()
+  if (cap !== null && pct > cap) pct = cap
+  return pct
 }
 
 let scrollTimer = 0
@@ -713,7 +741,7 @@ onMounted(async () => {
       }
     }
     // 开发期调试钩子：方便用 CDP 检查滚动/定位行为，生产构建不会保留
-    if (import.meta.env.DEV) window.__rd = { book, rendition }
+    if (import.meta.env.DEV) window.__rd = { book, rendition, pctFromScroll, chapterCap }
     if (!destroyed) emit('ready')
     // 后台生成定位表，让百分比变准（不阻塞首屏）；已经缓存过就不重复算
     try {
