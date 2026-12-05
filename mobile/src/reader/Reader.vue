@@ -67,8 +67,12 @@ const pageInfo = ref({ page: 0, total: 0 })
 const restartable = ref(false)
 
 // AI 助手：直接复用 PC 设置页保存的那份配置
+// 选词菜单：{ text, x, y }，x/y 是相对视口的位置
+const selection = ref(null)
+
 const ai = ref({ ready: false, hint: '正在读取 PC 端 AI 配置…' })
 const aiQuestion = ref('')
+const aiSelected = ref('')
 const aiAnswer = ref('')
 const aiBusy = ref(false)
 const aiError = ref('')
@@ -309,6 +313,7 @@ function goToc(item) {
 
 function onTapZone() {
   panel.value = ''
+  if (selection.value) clearSelection()
   chrome.value = !chrome.value
 }
 
@@ -349,7 +354,9 @@ function activeReader() {
 }
 
 /** 只把当前页/章的文字发给模型，绝不整本上传 */
-async function getReaderContext() {
+async function getReaderContext(selected) {
+  // 选词问 AI 时只发选中的那段，整章留着给普通问答，省 token 也更准
+  if (selected) return String(selected).slice(0, 8000)
   const target = activeReader()
   let text = ''
   if (target && target.getChapterText) {
@@ -370,10 +377,11 @@ async function getReaderContext() {
   return String(text || '').slice(0, 8000)
 }
 
-async function askAI(question) {
+async function askAI(question, passedSelected) {
   const q = String(question || aiQuestion.value || '').trim()
   if (!q || aiBusy.value) return
   aiQuestion.value = ''
+  const selected = passedSelected || aiSelected.value || undefined
   aiError.value = ''
   if (!ai.value.ready) {
     await loadAiConfig()
@@ -386,7 +394,7 @@ async function askAI(question) {
   aiAnswer.value = ''
   aiController = new AbortController()
   try {
-    const context = await getReaderContext()
+    const context = await getReaderContext(selected)
     const meta = '《' + (props.book.title || '未命名') + '》' + (props.book.author ? ' · ' + props.book.author : '')
     const history = aiThread.value
       .slice(-2)
@@ -412,12 +420,95 @@ async function askAI(question) {
       }
     })
     aiThread.value.push({ q, a: aiAnswer.value })
+    aiSelected.value = ''
     if (aiThread.value.length > 4) aiThread.value.shift()
   } catch (e) {
     aiError.value = e && e.name === 'AbortError' ? '已停止' : (e && e.message) || 'AI 请求失败'
   } finally {
     aiBusy.value = false
     aiController = null
+  }
+}
+
+function clearSelection() {
+  selection.value = null
+  // 清掉 iframe / 正文里的高亮，菜单关掉后不留一块选中态
+  try {
+    const w = window.getSelection && window.getSelection()
+    if (w && w.removeAllRanges) w.removeAllRanges()
+  } catch (e) { /* ignore */ }
+  Array.from(document.querySelectorAll('iframe')).forEach((f) => {
+    try {
+      const sw = f.contentWindow && f.contentWindow.getSelection && f.contentWindow.getSelection()
+      if (sw && sw.removeAllRanges) sw.removeAllRanges()
+    } catch (e) { /* ignore */ }
+  })
+}
+
+function onSelect(sel) {
+  selection.value = sel
+}
+
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => fallbackCopy(text))
+  } else {
+    fallbackCopy(text)
+  }
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  try {
+    document.execCommand('copy')
+  } catch (e) { /* ignore */ }
+  document.body.removeChild(ta)
+}
+
+/** 翻译 / 问 AI 都借 AI 抽屉：翻译直接发问题，问 AI 先把选中的文字填进输入框 */
+function askAboutSelection(mode) {
+  const sel = selection.value
+  if (!sel || !sel.text) return
+  const text = sel.text
+  clearSelection()
+  panel.value = 'ai'
+  loadAiConfig()
+  if (mode === 'translate') {
+    aiQuestion.value = ''
+    askAI(aiQuick.find((q) => q.key === 'translate').prompt, text)
+  } else {
+    aiQuestion.value = '这段文字是什么意思？请结合上下文解释。'
+    // 记住选中文字，发送时作为上下文；用户也可以改成自己的问题
+    aiSelected.value = text
+  }
+}
+
+function webSearch(text) {
+  const url = 'https://www.bing.com/search?q=' + encodeURIComponent(text.slice(0, 200))
+  try {
+    window.open(url, '_blank', 'noopener')
+  } catch (e) {
+    location.href = url
+  }
+}
+
+function onSelectionAction(kind) {
+  const sel = selection.value
+  if (!sel || !sel.text) return
+  const text = sel.text
+  if (kind === 'copy') {
+    copyText(text)
+    clearSelection()
+  } else if (kind === 'search') {
+    clearSelection()
+    webSearch(text)
+  } else {
+    askAboutSelection(kind)
   }
 }
 
@@ -429,6 +520,7 @@ function clearAI() {
   if (aiController) aiController.abort()
   aiAnswer.value = ''
   aiQuestion.value = ''
+  aiSelected.value = ''
   aiError.value = ''
   aiThread.value = []
 }
@@ -544,6 +636,7 @@ onBeforeUnmount(() => {
         @progress="onProgress"
         @toc="toc = $event"
         @toggle="onTapZone"
+        @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
         @located="onLocated"
@@ -558,6 +651,7 @@ onBeforeUnmount(() => {
         :start-page="startPage"
         @progress="onProgress"
         @toggle="onTapZone"
+        @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
         @error="onReaderError"
@@ -570,6 +664,7 @@ onBeforeUnmount(() => {
         :start-pct="startPct"
         @progress="onProgress"
         @toggle="onTapZone"
+        @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
       />
@@ -582,11 +677,28 @@ onBeforeUnmount(() => {
         :start-pct="startPct"
         @progress="onProgress"
         @toggle="onTapZone"
+        @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
       />
 
       <div class="rd-page-veil" :class="{ on: pageFading }"></div>
+
+      <!-- 选词菜单：贴在选中文字上方，ViewBox 内做边界收拢 -->
+      <transition name="rd-fade">
+        <div
+          v-if="selection"
+          class="rd-selection-menu"
+          :style="{ left: selection.x + 'px', top: selection.y + 'px' }"
+          @click.stop
+        >
+          <button @click="onSelectionAction('translate')">翻译</button>
+          <button @click="onSelectionAction('ask')">问 AI</button>
+          <button @click="onSelectionAction('copy')">复制</button>
+          <button @click="onSelectionAction('search')">搜网页</button>
+          <span class="rd-sel-arrow"></span>
+        </div>
+      </transition>
     </div>
 
     <transition name="rd-fade">

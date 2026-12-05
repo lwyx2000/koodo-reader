@@ -11,7 +11,7 @@ const props = defineProps({
   /** 用来缓存定位表（book.id），避免每次打开都重新生成、进度一开始不准 */
   bookKey: { type: String, default: '' }
 })
-const emit = defineEmits(['progress', 'toc', 'toggle', 'ready', 'error', 'next', 'prev', 'located'])
+const emit = defineEmits(['progress', 'toc', 'toggle', 'ready', 'error', 'next', 'prev', 'located', 'select'])
 
 const host = ref(null)
 let book = null
@@ -22,26 +22,27 @@ let destroyed = false
 const THEME = {
   paper: { color: '#2f2a24', bg: '#f4efe4', link: '#9d5327' },
   sepia: { color: '#4a3b26', bg: '#efe2c9', link: '#8a5a12' },
-  night: { color: '#a99f91', bg: '#100e0c', link: '#b8804c' }
+  night: { color: '#c9bfb0', bg: '#14120f', link: '#d99a63' }
 }
 
-// 夜间亮度档位：正文色和插图滤镜一起变，和 reader.css 里的三档保持一致
+// 夜间亮度档位：正文色、纸面色、插图滤镜一起变，和 reader.css 三档一一对应。
+// 关键：iframe 自己要有实色背景，光靠父容器透出来在部分 WebView 上会露白。
 const NIGHT_LEVELS = {
-  normal: { color: '#a99f91', img: 'brightness(0.76) saturate(0.9)' },
-  soft: { color: '#948b7d', img: 'brightness(0.68) saturate(0.88)' },
-  deep: { color: '#7e7568', img: 'brightness(0.58) saturate(0.85)' }
+  normal: { color: '#c9bfb0', bg: '#14120f', link: '#d99a63', img: 'brightness(0.82) saturate(0.9)' },
+  soft: { color: '#b5aa9c', bg: '#080706', link: '#c68a55', img: 'brightness(0.7) saturate(0.86)' },
+  deep: { color: '#9d9385', bg: '#000000', link: '#b8804c', img: 'brightness(0.6) saturate(0.82)' }
 }
 
 function themeRules() {
   const isNight = props.settings.theme === 'night'
   const level = NIGHT_LEVELS[props.settings.nightLevel] || NIGHT_LEVELS.soft
-  const t = isNight ? { ...THEME.night, color: level.color } : THEME[props.settings.theme] || THEME.paper
+  const t = isNight ? { ...THEME.night, ...level } : THEME[props.settings.theme] || THEME.paper
   // 夜间书里的插图常常是白底扫描图，跟着纸面一起压暗，不然一翻页就一片白
   const imgFilter = isNight ? { filter: level.img } : {}
   return {
-    html: { background: 'transparent' },
+    html: { background: t.bg },
     body: {
-      background: 'transparent',
+      background: t.bg,
       color: t.color,
       'font-family': '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Serif SC", serif',
       'line-height': String(props.settings.lineHeight),
@@ -427,8 +428,52 @@ function bindTaps(contents) {
     }
     const tag = (e.target && e.target.tagName) || ''
     if (tag === 'A') return
+    // 选中文字时不要顺手把工具栏切出来
+    try {
+      const sel = doc.getSelection()
+      if (sel && String(sel).trim()) return
+    } catch (e) { /* ignore */ }
     emit('toggle')
   })
+
+  /* ---------- 选词：长按/拖选后把文字和位置交给父层弹菜单 ---------- */
+  let selTimer = 0
+  doc.addEventListener(
+    'selectionchange',
+    () => {
+      clearTimeout(selTimer)
+      selTimer = setTimeout(() => {
+        let sel
+        try {
+          sel = doc.getSelection()
+        } catch (e) {
+          return
+        }
+        const text = sel ? String(sel).trim() : ''
+        if (!text || suppressClick) {
+          emit('select', null)
+          return
+        }
+        try {
+          const range = sel.rangeCount ? sel.getRangeAt(0) : null
+          if (!range || range.collapsed) return
+          const r = range.getBoundingClientRect()
+          if (!r.width && !r.height) return
+          // iframe 内的坐标要加上它在本页的位置，菜单才能贴在文字上
+          const frame = doc.defaultView && doc.defaultView.frameElement
+          const fr = frame ? frame.getBoundingClientRect() : { left: 0, top: 0 }
+          emit('select', {
+            text: text.slice(0, 4000),
+            x: Math.max(60, Math.min(fr.left + r.left + r.width / 2, window.innerWidth - 60)),
+            y: Math.max(56, fr.top + r.top)
+          })
+        } catch (e) {
+          emit('select', null)
+        }
+      }, 140)
+    },
+    { passive: true }
+  )
 }
 
 function spineItems() {
