@@ -1,6 +1,7 @@
 <script setup>
-import { ref, reactive, onMounted, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { scanIsbn } from '../scanner'
+import { getScanDelay } from '../scanPrefs'
 import { api } from '../api'
 import { newId, saveBook, deleteBook, queueUpload } from '../db'
 import { haptic } from '../haptics'
@@ -19,6 +20,114 @@ const fileInput = ref(null)
 /** 刚入库的那本：用于「取消保存」撤销和「修改信息」 */
 const savedBook = ref(null)
 const editing = ref(false)
+
+/** 扫到条码后的确认倒计时：等这几秒期间可以取消，后台同时在查书 */
+const pending = reactive({
+  isbn: '',
+  total: 0,
+  left: 0,
+  note: '',
+  lookup: null,
+  resolve: null,
+  /** 用户点过取消：后台查询可能还在跑，结果回来后直接丢弃，不入库 */
+  aborted: false
+})
+let waitTimer = null
+
+const RING_R = 27
+const RING_LEN = 2 * Math.PI * RING_R
+/** 环上剩余的弧长：时间越少弧越短 */
+const ringOffset = computed(() => {
+  if (!pending.total) return 0
+  return RING_LEN * (1 - Math.max(0, pending.left) / pending.total)
+})
+
+function stopWaitTimer() {
+  if (waitTimer) {
+    clearInterval(waitTimer)
+    waitTimer = null
+  }
+}
+
+/**
+ * 扫到条码先停一下再入库，时长来自「我的 → 扫码入库」（默认 3 秒）。
+ * 等待期间后台已经在判重和查书了，所以不会多等；点「取消」就把结果丢掉。
+ */
+function waitForConfirm(isbn) {
+  const total = getScanDelay()
+  pending.isbn = isbn
+  pending.total = total
+  pending.left = total
+  pending.aborted = false
+  pending.note = '正在查询图书信息…'
+  pending.lookup = (async () => {
+    let hit = localDuplicate({ isbn })
+    if (!hit) {
+      try {
+        hit = (await api.findBook({ isbn })).book
+      } catch (e) {
+        /* 离线时只信本地 */
+      }
+    }
+    if (hit) {
+      pending.note = `书库里已经有《${hit.title || '这本书'}》`
+      return { hit }
+    }
+    let meta = {}
+    try {
+      meta = await api.lookupIsbn(isbn)
+    } catch (e) {
+      meta = { error: 'request', detail: e.message }
+    }
+    pending.note = meta && meta.title
+      ? `已查到《${meta.title}》`
+      : '没查到图书信息，稍后转为手动填写'
+    return { meta }
+  })()
+
+  step.value = 'pending'
+  message.value = ''
+
+  return new Promise((resolve) => {
+    pending.resolve = resolve
+    if (total <= 0) {
+      confirmNow()
+      return
+    }
+    const started = Date.now()
+    waitTimer = setInterval(() => {
+      const left = total - (Date.now() - started) / 1000
+      pending.left = Math.max(0, left)
+      if (left <= 0) confirmNow()
+    }, 100)
+  })
+}
+
+/** 立即入库：不等倒计时走完 */
+function confirmNow() {
+  stopWaitTimer()
+  pending.left = 0
+  const done = pending.resolve
+  pending.resolve = null
+  if (done) done(true)
+}
+
+/**
+ * 取消这次入库。倒计时没走完就直接放弃；已经走完、还在等查书结果时点也有效，
+ * 结果回来后会被丢弃，不会写进书库。
+ */
+function cancelWait() {
+  stopWaitTimer()
+  pending.aborted = true
+  const done = pending.resolve
+  pending.resolve = null
+  haptic(8)
+  if (done) done(false)
+}
+
+onBeforeUnmount(() => {
+  stopWaitTimer()
+})
 
 const form = reactive({
   isbn: '', title: '', author: '', publisher: '', year: null, pages: null,
@@ -96,24 +205,30 @@ async function scan() {
     if (!isbn) { message.value = '未识别到条码'; return }
     form.isbn = isbn
 
-    // 扫到条码先判重，已有就直接提示，不再让人白填一遍
-    let hit = localDuplicate({ isbn })
-    if (!hit) {
-      try {
-        hit = (await api.findBook({ isbn })).book
-      } catch (e) {
-        /* 离线时只信本地 */
-      }
+    // 倒计时期间要能点「取消 / 立即入库」，所以先放开 busy
+    busy.value = false
+    const go = await waitForConfirm(isbn)
+    if (!go) {
+      message.value = '已取消入库，可以继续扫码'
+      step.value = 'menu'
+      return
     }
-    if (hit) {
-      message.value = dupMessage(hit)
+    busy.value = true
+
+    // 等待期间已经查完了，这里直接拿结果
+    const found = (await pending.lookup) || {}
+    if (pending.aborted) {
+      message.value = '已取消入库，可以继续扫码'
+      step.value = 'menu'
+      return
+    }
+    if (found.hit) {
+      message.value = dupMessage(found.hit)
       step.value = 'menu'
       return
     }
 
-    message.value = '正在查询图书信息…'
-    let meta = {}
-    try { meta = await api.lookupIsbn(isbn) } catch (e) { meta = { error: 'request', detail: e.message } }
+    const meta = found.meta || {}
     Object.assign(form, {
       title: meta.title || '',
       author: meta.author || '',
@@ -380,7 +495,7 @@ onMounted(async () => {
     <div class="sheet">
       <div class="sheet-handle"></div>
       <div class="row" style="justify-content: space-between; align-items: center">
-        <h2>{{ step === 'menu' ? '导入图书' : step === 'saved' ? '已入库' : editing ? '修改信息' : '扫码结果' }}</h2>
+        <h2>{{ step === 'menu' ? '导入图书' : step === 'pending' ? '确认入库' : step === 'saved' ? '已入库' : editing ? '修改信息' : '扫码结果' }}</h2>
         <button class="icon-btn" @click="emit('close')" aria-label="关闭" title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <path d="M18 6 6 18M6 6l12 12" />
@@ -430,6 +545,35 @@ onMounted(async () => {
         </button>
         <input ref="fileInput" type="file" hidden accept=".epub,.pdf,.mobi,.azw3,.azw,.txt,.fb2,.cbz,.cbr,.md,.docx,.html" @change="onFile" />
         <p class="muted" style="margin: 12px 2px 0">{{ message }}</p>
+      </template>
+
+      <template v-else-if="step === 'pending'">
+        <div class="scan-wait">
+          <div class="scan-wait-ring">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <circle class="track" cx="32" cy="32" :r="RING_R" />
+              <circle
+                class="prog"
+                cx="32"
+                cy="32"
+                :r="RING_R"
+                :stroke-dasharray="RING_LEN"
+                :stroke-dashoffset="ringOffset"
+              />
+            </svg>
+            <b>{{ pending.left > 0 ? Math.ceil(pending.left) : '…' }}</b>
+          </div>
+          <div class="scan-wait-text">
+            <b>{{ pending.left > 0 ? `${pending.total} 秒后自动入库` : '正在入库…' }}</b>
+            <span class="muted">ISBN {{ pending.isbn }}</span>
+            <span class="muted">{{ pending.note }}</span>
+          </div>
+        </div>
+        <div class="row" style="margin-top: 14px">
+          <button class="btn primary" style="flex: 1" :disabled="pending.left <= 0" @click="confirmNow">立即入库</button>
+          <button class="btn" @click="cancelWait">取消</button>
+        </div>
+        <p class="muted" style="margin: 12px 2px 0">等待时间可以在「我的 → 扫码入库」里调整。</p>
       </template>
 
       <template v-else-if="step === 'saved'">

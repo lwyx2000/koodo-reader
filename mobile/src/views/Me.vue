@@ -6,6 +6,7 @@ import { clearLocalData, pendingCounts } from '../db'
 import { ping } from '../sync'
 import { haptic } from '../haptics'
 import { theme, toggleTheme } from '../theme'
+import { SCAN_DELAY_OPTIONS, getScanDelay, setScanDelay } from '../scanPrefs'
 import { cacheSummary, clearAllCache } from '../reader/bookSource'
 import brandLogo from '../assets/logo-shijuan.png'
 
@@ -149,6 +150,18 @@ async function update() {
 function toggleAuto() {
   localStorage.setItem('booklib.autoSync', autoSync.value ? 'on' : 'off')
   haptic(8)
+}
+
+const scanDelay = ref(getScanDelay())
+const scanDelayLabel = computed(() =>
+  scanDelay.value > 0 ? `扫到后 ${scanDelay.value} 秒自动入库` : '扫到后立即入库'
+)
+
+/** 点选等待时间：不用输入框，直接点按钮 */
+function pickScanDelay(seconds) {
+  scanDelay.value = setScanDelay(seconds)
+  haptic(6)
+  flash(scanDelay.value > 0 ? `已设为 ${scanDelay.value} 秒后入库` : '已设为立即入库')
 }
 
 function openPc() {
@@ -299,6 +312,30 @@ onMounted(async () => {
       </div>
       <button class="btn sm" :disabled="!bookCache.count" @click="clearBookCache">清空阅读缓存</button>
       <p class="muted" style="margin: 10px 0 0">打开过的电子书会自动存到本机，断网也能继续读；阅读进度会同步到后端。</p>
+    </div>
+
+    <h3>扫码入库</h3>
+    <div class="me-card">
+      <div class="me-row">
+        <span>扫到条码后</span>
+        <span class="me-value">{{ scanDelayLabel }}</span>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="扫码入库等待时间">
+        <button
+          v-for="opt in SCAN_DELAY_OPTIONS"
+          :key="opt"
+          class="seg-btn"
+          :class="{ on: scanDelay === opt }"
+          role="radio"
+          :aria-checked="scanDelay === opt"
+          @click="pickScanDelay(opt)"
+        >
+          {{ opt === 0 ? '立即' : opt + ' 秒' }}
+        </button>
+      </div>
+      <p class="muted" style="margin: 10px 0 0">
+        扫到条码后先停一下再自动入库，这段时间点「取消」就能放弃；后台同时在查书，不会多等。
+      </p>
     </div>
 
     <h3>版本与升级</h3>

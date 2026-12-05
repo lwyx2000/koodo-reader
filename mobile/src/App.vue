@@ -111,7 +111,8 @@ const filteredBooks = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (q) {
     list = list.filter((b) =>
-      [b.title, b.author, b.publisher, b.isbn, (b.tags || []).join(' ')]
+      // 文件名和年份也参与搜索：汇总页点「格式」「出版年代」要能筛出对应书目
+      [b.title, b.author, b.publisher, b.isbn, b.filename, b.year, (b.tags || []).join(' ')]
         .some((v) => String(v || '').toLowerCase().includes(q))
     )
   }
@@ -258,6 +259,20 @@ function switchTab(key) {
   filterTag.value = ''
   searchOpen.value = false
   query.value = ''
+}
+
+/**
+ * 汇总页点某一项统计：跳到对应的书架页并带上筛选条件。
+ * 没指定类型时去书多的那一类，避免跳过去是空列表。
+ */
+function jumpToFilter(payload = {}) {
+  const type = payload.type || (ebookCount.value >= physicalCount.value ? 'ebook' : 'physical')
+  active.value = type === 'ebook' ? 'ebook' : 'physical'
+  filterStatus.value = payload.status || ''
+  filterTag.value = payload.tag || ''
+  query.value = payload.query || ''
+  searchOpen.value = !!payload.query
+  if (scroller.value) scroller.value.scrollTop = 0
 }
 
 /* ---------- 阅读器 ---------- */
@@ -601,7 +616,7 @@ onBeforeUnmount(() => {
               <option value="title">书名</option>
               <option value="author">作者</option>
             </select>
-            <span class="count-pill">{{ tabCount }} 本</span>
+            <span v-if="active !== 'summary'" class="count-pill">{{ tabCount }} 本</span>
           </div>
         </div>
 
@@ -637,6 +652,7 @@ onBeforeUnmount(() => {
           :server-total="serverTotal"
           :online="online"
           @open="openBook"
+          @filter="jumpToFilter"
         />
       </template>
     </main>
