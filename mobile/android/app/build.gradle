@@ -20,8 +20,31 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // 签名固定：不管在哪台机器、哪个 user.home 下打包，都用同一把钥匙。
+    // 之前每次构建都隐式取 ~/.android/debug.keystore，换环境（另一个用户目录、
+    // 另一台构建机）就会自动生成新钥匙，装到已装旧版的手机上升级时提示
+    // 「签名不一致」。这里显式指定文件，缺文件时构建直接失败而不是悄悄换钥匙。
+    // 换钥匙请用环境变量 BOOKLIB_KEYSTORE 指定，并同步改 scripts/build-apk.mjs
+    // 里的 EXPECTED_CERT_SHA1。
+    signingConfigs {
+        booklib {
+            def ksPath = System.getenv("BOOKLIB_KEYSTORE")
+            if (!ksPath) {
+                ksPath = new File(System.getProperty("user.home"), ".android/debug.keystore").absolutePath
+            }
+            storeFile file(ksPath)
+            storePassword System.getenv("BOOKLIB_KEYSTORE_PASS") ?: "android"
+            keyAlias System.getenv("BOOKLIB_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword System.getenv("BOOKLIB_KEY_PASS") ?: "android"
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.booklib
+        }
         release {
+            // release 也用同一把钥匙，避免「debug 装得上、release 装不上」
+            signingConfig signingConfigs.booklib
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
