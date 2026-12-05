@@ -81,10 +81,10 @@ html[data-theme="night"] {
   --faint: #7d7466;
   --line: rgba(255, 255, 255, 0.1);
   --line-strong: rgba(255, 255, 255, 0.18);
-  --accent: #c07a45;
-  --accent-strong: #d99a63;
-  --accent-soft: rgba(217, 154, 99, 0.14);
-  --accent-ink: #e0a878;
+  --accent: #b17445;
+  --accent-strong: #c98d5a;
+  --accent-soft: rgba(201, 141, 90, 0.13);
+  --accent-ink: #c9966c;
   --danger: #e0785f;
   --danger-soft: rgba(224, 120, 95, 0.13);
   --amber: #d5a24a;
@@ -900,6 +900,16 @@ h3:first-child {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+/* 夜间封面压暗：真实封面常常是大片白底，暗色书架里会像灯箱一样刺眼。
+   只压封面图片，不动 logo 和文字，保证字还看得清。 */
+html[data-theme="night"] .tile-img,
+html[data-theme="night"] .detail-cover,
+html[data-theme="night"] .scan-cover img,
+html[data-theme="night"] .scan-done-cover img,
+html[data-theme="night"] .cover {
+  filter: brightness(0.55) saturate(0.82);
 }
 
 .tile-ph {

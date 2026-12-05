@@ -28,13 +28,26 @@
 }
 
 .reader[data-rd-theme="night"] {
-  --rd-bg: #14120f;
-  --rd-ink: #d9d0c1;
-  --rd-dim: #8d8475;
-  --rd-line: rgba(255, 255, 255, 0.12);
-  --rd-chrome: rgba(20, 18, 15, 0.94);
-  --rd-accent: #d99a63;
-  --rd-panel: #1d1a16;
+  --rd-bg: #100e0c;
+  --rd-ink: #a99f91;
+  --rd-dim: #72695d;
+  --rd-line: rgba(255, 255, 255, 0.09);
+  --rd-chrome: rgba(16, 14, 12, 0.94);
+  --rd-accent: #b8804c;
+  --rd-panel: #191612;
+}
+
+/* 夜间亮度三档：默认柔和，觉得还不够暗可以切极暗。
+   只改文字/辅助色，不改排版尺寸，切档时正文不会跳位。 */
+.reader[data-rd-theme="night"][data-night-level="soft"] {
+  --rd-ink: #948b7d;
+  --rd-dim: #665d52;
+}
+
+.reader[data-rd-theme="night"][data-night-level="deep"] {
+  --rd-ink: #7e7568;
+  --rd-dim: #585147;
+  --rd-accent: #a7744a;
 }
 
 .rd-top {
@@ -181,8 +194,16 @@
 
 /* 夜间看 PDF：纸面本身是白的，整页压暗一点，避免暗房里一屏白光 */
 .reader[data-rd-theme="night"] .pdf-page {
-  filter: brightness(0.82) contrast(1.02);
+  filter: brightness(0.68) contrast(1.02);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+
+.reader[data-rd-theme="night"][data-night-level="soft"] .pdf-page {
+  filter: brightness(0.6) contrast(1.02);
+}
+
+.reader[data-rd-theme="night"][data-night-level="deep"] .pdf-page {
+  filter: brightness(0.5) contrast(1.02);
 }
 
 .text-page {
@@ -280,6 +301,19 @@
   max-width: 860px;
   margin: 0 auto 6px;
   background: #111;
+}
+
+/* 夜间看漫画：扫描页大多是白纸，压暗一档避免暗房里刺眼 */
+.reader[data-rd-theme="night"] .cbz-page {
+  filter: brightness(0.72) saturate(0.9);
+}
+
+.reader[data-rd-theme="night"][data-night-level="soft"] .cbz-page {
+  filter: brightness(0.64) saturate(0.88);
+}
+
+.reader[data-rd-theme="night"][data-night-level="deep"] .cbz-page {
+  filter: brightness(0.54) saturate(0.85);
 }
 
 .rd-loading,
@@ -685,6 +719,12 @@
 .rd-theme.on {
   border-color: var(--rd-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--rd-accent) 28%, transparent);
+}
+
+/* 夜间亮度档位按钮跟面板同色，别再复制三块纸色 */
+.rd-theme.rd-level {
+  background: var(--rd-panel);
+  color: var(--rd-ink);
 }
 
 .rd-hint {

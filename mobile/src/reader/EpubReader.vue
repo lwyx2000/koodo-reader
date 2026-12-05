@@ -22,11 +22,22 @@ let destroyed = false
 const THEME = {
   paper: { color: '#2f2a24', bg: '#f4efe4', link: '#9d5327' },
   sepia: { color: '#4a3b26', bg: '#efe2c9', link: '#8a5a12' },
-  night: { color: '#d9d0c1', bg: '#14120f', link: '#d99a63' }
+  night: { color: '#a99f91', bg: '#100e0c', link: '#b8804c' }
+}
+
+// 夜间亮度档位：正文色和插图滤镜一起变，和 reader.css 里的三档保持一致
+const NIGHT_LEVELS = {
+  normal: { color: '#a99f91', img: 'brightness(0.76) saturate(0.9)' },
+  soft: { color: '#948b7d', img: 'brightness(0.68) saturate(0.88)' },
+  deep: { color: '#7e7568', img: 'brightness(0.58) saturate(0.85)' }
 }
 
 function themeRules() {
-  const t = THEME[props.settings.theme] || THEME.paper
+  const isNight = props.settings.theme === 'night'
+  const level = NIGHT_LEVELS[props.settings.nightLevel] || NIGHT_LEVELS.soft
+  const t = isNight ? { ...THEME.night, color: level.color } : THEME[props.settings.theme] || THEME.paper
+  // 夜间书里的插图常常是白底扫描图，跟着纸面一起压暗，不然一翻页就一片白
+  const imgFilter = isNight ? { filter: level.img } : {}
   return {
     html: { background: 'transparent' },
     body: {
@@ -41,7 +52,7 @@ function themeRules() {
     },
     p: { margin: '0 0 0.85em' },
     'h1, h2, h3, h4': { 'line-height': '1.4', 'margin': '1.2em 0 0.6em' },
-    img: { 'max-width': '100%', 'height': 'auto' },
+    img: { 'max-width': '100%', 'height': 'auto', ...imgFilter },
     'a, a:visited': { color: t.link },
     blockquote: { margin: '1em 0', 'padding-left': '1em', 'border-left': '3px solid ' + t.link + '55', opacity: '0.9' },
     '::selection': { background: t.link + '33' }
@@ -665,7 +676,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => [props.settings.fontSize, props.settings.lineHeight, props.settings.margin, props.settings.theme],
+  () => [props.settings.fontSize, props.settings.lineHeight, props.settings.margin, props.settings.theme, props.settings.nightLevel],
   () => applyTheme()
 )
 

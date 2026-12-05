@@ -21,7 +21,19 @@ const props = defineProps({ book: { type: Object, required: true } })
 const emit = defineEmits(['close', 'progress'])
 
 const SETTINGS_KEY = 'booklib.reader.settings'
-const DEFAULT_SETTINGS = { fontSize: 18, lineHeight: 1.85, margin: 20, theme: 'paper' }
+const DEFAULT_SETTINGS = {
+  fontSize: 18,
+  lineHeight: 1.85,
+  margin: 20,
+  theme: 'paper',
+  // 夜间正文亮度：标准 / 柔和 / 极暗，默认柔和（比之前那档米白暗一截）
+  nightLevel: 'soft'
+}
+const nightLevels = [
+  { key: 'normal', label: '标准' },
+  { key: 'soft', label: '柔和' },
+  { key: 'deep', label: '极暗' }
+]
 
 function loadSettings() {
   try {
@@ -476,7 +488,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="reader" :data-rd-theme="settings.theme">
+  <div class="reader" :data-rd-theme="settings.theme" :data-night-level="settings.nightLevel">
     <header class="rd-top" :class="{ hide: !chrome }">
       <button class="rd-icon" @click="emit('close')" aria-label="返回">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -699,6 +711,20 @@ onBeforeUnmount(() => {
               @click="settings.theme = t.key; settings.themeTouched = true"
             >
               {{ t.label }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="settings.theme === 'night'" class="rd-row col">
+          <span>夜间亮度</span>
+          <div class="rd-themes">
+            <button
+              v-for="lv in nightLevels"
+              :key="lv.key"
+              :class="['rd-theme', 'rd-level', { on: settings.nightLevel === lv.key }]"
+              @click="settings.nightLevel = lv.key"
+            >
+              {{ lv.label }}
             </button>
           </div>
         </div>
