@@ -57,7 +57,8 @@ function isbnFailText(meta) {
 
 /** 本机已有书目里找同一本：ISBN > 文件名 > 书名+大小 > 书名+作者 */
 function localDuplicate({ isbn, title, filename, filesize, type }) {
-  const list = props.books || []
+  // 已删除的书不算重复：取消保存后再扫同一本，必须能重新入库
+  const list = (props.books || []).filter((b) => !b.deleted)
   if (isbn) {
     const hit = list.find((b) => normIsbn(b.isbn) === normIsbn(isbn))
     if (hit) return hit
@@ -140,6 +141,10 @@ async function scan() {
     }
     message.value = isbnFailText(meta)
     step.value = 'form'
+  } catch (e) {
+    // 相机权限被拒 / 扫码被打断：别把弹层卡在「正在扫码…」
+    message.value = (e && e.message) || '扫码失败，可以手动录入或再试一次'
+    step.value = 'menu'
   } finally {
     busy.value = false
   }

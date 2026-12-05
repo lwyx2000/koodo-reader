@@ -287,6 +287,8 @@ let fadeInTimer = 0
 function turn(dir) {
   const target = format.value === 'epub' ? epubRef.value : format.value === 'pdf' ? pdfRef.value : format.value === 'cbz' ? cbzRef.value : scrollRef.value
   if (!target || pageFading.value) return
+  // 翻页了，上一页的选词菜单不该继续挂在屏幕上
+  if (selection.value) clearSelection()
   pageFading.value = true
   clearTimeout(fadeTimer)
   clearTimeout(fadeInTimer)
@@ -308,6 +310,7 @@ function seek(pct) {
 function goToc(item) {
   panel.value = ''
   chrome.value = false
+  if (selection.value) clearSelection()
   if (epubRef.value) epubRef.value.goTo(item.href)
 }
 
@@ -317,14 +320,18 @@ function onTapZone() {
   chrome.value = !chrome.value
 }
 
-/** AI 面板打开时才去读配置，避免每次进阅读器都请求 */
-function toggleAiPanel() {
-  if (panel.value === 'ai') {
+/**
+ * 打开目录 / AI / 设置时先收起选词菜单：菜单是 fixed + z-index 8，
+ * 不收起会浮在抽屉和设置面板上面。
+ */
+function togglePanel(name) {
+  if (panel.value === name) {
     panel.value = ''
     return
   }
-  panel.value = 'ai'
-  loadAiConfig()
+  if (selection.value) clearSelection()
+  panel.value = name
+  if (name === 'ai') loadAiConfig()
 }
 
 async function loadAiConfig() {
@@ -591,18 +598,18 @@ onBeforeUnmount(() => {
         <b>{{ book.title || '未命名' }}</b>
         <span>{{ subtitle }}</span>
       </div>
-      <button v-if="toc.length" class="rd-icon" :class="{ on: panel === 'toc' }" @click="panel = panel === 'toc' ? '' : 'toc'" aria-label="目录">
+      <button v-if="toc.length" class="rd-icon" :class="{ on: panel === 'toc' }" @click="togglePanel('toc')" aria-label="目录">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
         </svg>
       </button>
-      <button class="rd-icon" :class="{ on: panel === 'ai' }" @click="toggleAiPanel" aria-label="AI 读书助手">
+      <button class="rd-icon" :class="{ on: panel === 'ai' }" @click="togglePanel('ai')" aria-label="AI 读书助手">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l1.7 4.5L18 9l-4.3 1.5L12 15l-1.7-4.5L6 9l4.3-1.5L12 3z" />
           <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z" />
         </svg>
       </button>
-      <button class="rd-icon" :class="{ on: panel === 'settings' }" @click="panel = panel === 'settings' ? '' : 'settings'" aria-label="阅读设置">
+      <button class="rd-icon" :class="{ on: panel === 'settings' }" @click="togglePanel('settings')" aria-label="阅读设置">
         <span class="rd-aa">Aa</span>
       </button>
     </header>

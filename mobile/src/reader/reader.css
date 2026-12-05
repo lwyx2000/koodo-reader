@@ -160,9 +160,11 @@
   opacity: 1;
 }
 
-/* 选词菜单：四个动作贴在选中文字上方 */
+/* 选词菜单：四个动作贴在选中文字上方。
+   坐标来自 iframe / 正文的 getBoundingClientRect（视口坐标），所以这里必须用
+   fixed；用 absolute 会被 .rd-top 的高度整体下移 50 多像素，菜单跑到下一行去。 */
 .rd-selection-menu {
-  position: absolute;
+  position: fixed;
   z-index: 8;
   display: flex;
   gap: 2px;

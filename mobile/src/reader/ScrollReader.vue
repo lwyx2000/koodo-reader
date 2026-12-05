@@ -11,6 +11,8 @@ const emit = defineEmits(['progress', 'toggle', 'ready', 'next', 'prev', 'select
 const scroller = ref(null)
 let timer = 0
 let restored = false
+// 选词菜单浮在正文上，正文一滚就贴不住了，滚开就收起
+let selOpen = false
 
 function report() {
   const el = scroller.value
@@ -21,6 +23,10 @@ function report() {
 }
 
 function onScroll() {
+  if (selOpen) {
+    selOpen = false
+    emit('select', null)
+  }
   clearTimeout(timer)
   timer = setTimeout(report, 120)
 }
@@ -42,6 +48,7 @@ function onSelection() {
     const sel = window.getSelection && window.getSelection()
     const text = sel ? String(sel).trim() : ''
     if (!text) {
+      selOpen = false
       emit('select', null)
       return
     }
@@ -50,12 +57,14 @@ function onSelection() {
       if (!range || range.collapsed) return
       const r = range.getBoundingClientRect()
       if (!r.width && !r.height) return
+      selOpen = true
       emit('select', {
         text: text.slice(0, 4000),
         x: Math.max(60, Math.min(r.left + r.width / 2, window.innerWidth - 60)),
         y: Math.max(56, r.top)
       })
     } catch (e) {
+      selOpen = false
       emit('select', null)
     }
   }, 140)

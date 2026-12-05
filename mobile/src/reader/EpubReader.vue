@@ -116,6 +116,9 @@ const LOC_PREFIX = 'booklib.loc.'
 // 用户一旦开始滑动，后台的定位校准就不能再抢滚动条，否则会出现
 // 「先看到下面的内容，又被拉回上面」的跳动。
 let userInteracted = false
+// 选词菜单是浮在正文上的，正文一滚它就贴不住文字了：记住弹出时的滚动位置，滚开就收起
+let selOpen = false
+let selTop = 0
 
 /* ---------- 滚动位置守卫 ----------
    真机上偶尔会出现「手没动，位置自己往回跑一大截」：epub.js 在插入/回收章节时
@@ -451,6 +454,7 @@ function bindTaps(contents) {
         }
         const text = sel ? String(sel).trim() : ''
         if (!text || suppressClick) {
+          selOpen = false
           emit('select', null)
           return
         }
@@ -462,12 +466,16 @@ function bindTaps(contents) {
           // iframe 内的坐标要加上它在本页的位置，菜单才能贴在文字上
           const frame = doc.defaultView && doc.defaultView.frameElement
           const fr = frame ? frame.getBoundingClientRect() : { left: 0, top: 0 }
+          selOpen = true
+          const c = scroller()
+          selTop = c ? c.scrollTop : 0
           emit('select', {
             text: text.slice(0, 4000),
             x: Math.max(60, Math.min(fr.left + r.left + r.width / 2, window.innerWidth - 60)),
             y: Math.max(56, fr.top + r.top)
           })
         } catch (e) {
+          selOpen = false
           emit('select', null)
         }
       }, 140)
@@ -527,7 +535,13 @@ let scrollTimer = 0
 let lastScrollAt = 0
 function onScroll() {
   lastScrollAt = Date.now()
-  guardScroll(scroller())
+  const c = scroller()
+  guardScroll(c)
+  if (selOpen && c && Math.abs(c.scrollTop - selTop) > 16) {
+    // 正文滚走了，浮在旧位置上的选词菜单要跟着收起
+    selOpen = false
+    emit('select', null)
+  }
   clearTimeout(scrollTimer)
   scrollTimer = setTimeout(() => {
     if (destroyed || !rendition) return

@@ -16,7 +16,7 @@ import { checkUpdate, downloadAndInstall, ignoreVersion } from './updater'
 import { haptic } from './haptics'
 import { theme, toggleTheme } from './theme'
 import { queueProgress, flushProgress } from './progress'
-import { statusForProgress } from './bookState'
+import { effectiveStatus, statusForProgress } from './bookState'
 import { toastText, hideToast } from './ui/toast'
 
 // 阅读器按需加载，避免 epub/pdf 解析库拖慢启动
@@ -249,6 +249,15 @@ function toggleSearch() {
 
 function openBook(book) {
   selected.value = book
+}
+
+/** 切底栏：顺带收起书架页的页内搜索，免得上一个 Tab 的关键词带到下一个 Tab */
+function switchTab(key) {
+  active.value = key
+  filterStatus.value = ''
+  filterTag.value = ''
+  searchOpen.value = false
+  query.value = ''
 }
 
 /* ---------- 阅读器 ---------- */
@@ -639,7 +648,7 @@ onBeforeUnmount(() => {
         :class="{ active: active === tab.key }"
         :aria-label="tab.label"
         :title="tab.label"
-        @click="active = tab.key; filterStatus = ''; filterTag = ''"
+        @click="switchTab(tab.key)"
       >
         <span class="ico-wrap">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">

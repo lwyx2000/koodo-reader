@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import BookTile from '../components/BookTile.vue'
 import { FORMAT_LABEL, detectFormat } from '../reader/formats'
 
@@ -18,6 +18,11 @@ const scope = ref('all')
 
 onMounted(() => {
   nextTick(() => input.value && input.value.focus())
+})
+
+// 换关键词时回到「全部」，否则上一次选的分类会让结果看起来是空的
+watch(query, () => {
+  scope.value = 'all'
 })
 
 function clear() {
@@ -120,8 +125,9 @@ function formatTag(book) {
               <path d="m20 20-3.5-3.5" />
             </svg>
           </div>
-          <h3>这一类没有匹配的书</h3>
-          <p>切回「全部」看看另一类，或换个关键词。</p>
+          <h3>{{ matched.length ? '这一类没有匹配的书' : '没有找到匹配的书' }}</h3>
+          <p v-if="matched.length">切回「全部」看看另一类，或换个关键词。</p>
+          <p v-else>书名、作者、出版社、ISBN、标签和文件名都能搜，换个词试试。</p>
         </div>
       </template>
 
