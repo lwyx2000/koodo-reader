@@ -5,8 +5,19 @@ import BookDialog from "./BookDialog";
 import BookDetail from "./BookDetail";
 import FilterBar, { applyFilters } from "./FilterBar";
 import { useServerBooks, matches, coverLetter, progressText } from "./hooks";
+import {
+  AutoSeriesDialog,
+  SeriesDialog,
+  SeriesFolderCard,
+  buildSeries,
+  detectSeries,
+  missingVolumes,
+  sortByVolume,
+} from "./series";
+import type { SeriesGroup } from "./series";
 import type { ServerBook } from "../../services/libraryApi";
 import {
+  assignSeries,
   bookCoverUrl,
   enrichAll,
   formatSize,
@@ -57,6 +68,73 @@ export default function EbookPage() {
   }, [books, query, sort, status, tag]);
 
   const filtering = !!query || !!status || !!tag;
+
+  // ---------- 系列（套装书折叠） ----------
+  const [activeSeries, setActiveSeries] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [seriesDialog, setSeriesDialog] = useState<{ ids: string[]; initial: string } | null>(null);
+  const [autoGroups, setAutoGroups] = useState<SeriesGroup[] | null>(null);
+
+  const seriesNames = useMemo(() => {
+    const set = new Set<string>();
+    books.forEach((b) => {
+      const s = (b.series || "").trim();
+      if (s) set.add(s);
+    });
+    return [...set].sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+  }, [books]);
+
+  const grouped = useMemo(() => buildSeries(list), [list]);
+  const active = activeSeries ? grouped.groups.find((g) => g.name === activeSeries) : undefined;
+
+  const togglePick = (id: string) =>
+    setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const toggleGroup = (group: SeriesGroup) => {
+    const ids = group.books.map((b) => b.id);
+    const allIn = ids.every((id) => picked.includes(id));
+    setPicked((prev) => (allIn ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])]));
+  };
+
+  const runAssign = async (ids: string[], name: string) => {
+    if (!ids.length) return;
+    try {
+      await assignSeries(ids, name);
+      toast.success(name ? `已归入「${name}」` : "已移出系列");
+      setSeriesDialog(null);
+      setPicked([]);
+      setSelecting(false);
+      if (!name) setActiveSeries("");
+      reload(true);
+    } catch (e) {
+      toast.error("操作失败，请稍后重试");
+    }
+  };
+
+  const handleDetect = () => {
+    const groups = detectSeries(books).filter((g) => !seriesNames.includes(g.name));
+    if (!groups.length) {
+      toast("没发现明显的套装，可以先用「整理」勾选几本手动归组");
+      return;
+    }
+    setAutoGroups(groups);
+  };
+
+  const confirmAuto = async (groups: SeriesGroup[]) => {
+    setAutoGroups(null);
+    let total = 0;
+    for (const g of groups) {
+      try {
+        await assignSeries(g.books.map((b) => b.id), g.name);
+        total += g.books.length;
+      } catch (e) {
+        // 单组失败不影响其它组
+      }
+    }
+    toast.success(total ? `已归组 ${total} 本` : "没有变化");
+    reload(true);
+  };
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || !files.length) return;
@@ -164,6 +242,23 @@ export default function EbookPage() {
           </button>
           <button className="sj-btn" onClick={() => setAdding(true)}>
             补录信息
+          </button>
+          <button
+            className="sj-btn"
+            onClick={handleDetect}
+            title="按书名和作者找同一套的书，给出建议，勾选确认后才归组"
+          >
+            自动识别套装
+          </button>
+          <button
+            className={selecting ? "sj-btn primary" : "sj-btn"}
+            onClick={() => {
+              setSelecting((v) => !v);
+              setPicked([]);
+            }}
+            title="多选几本书，一次归到同一个系列"
+          >
+            {selecting ? "退出整理" : "整理"}
           </button>
           <button className="sj-btn ghost" onClick={() => reload()}>
             刷新
@@ -280,15 +375,117 @@ export default function EbookPage() {
           )}
         </div>
       ) : (
-        <div className="sj-grid">
-          {list.map((book) => (
+        <div className="sj-shelf">
+          {!filtering && !active ? (
+            <div className="sj-grid">
+              {grouped.groups.map((g) => (
+                <SeriesFolderCard
+                  key={"series:" + g.name}
+                  group={g}
+                  selectable={selecting}
+                  selected={g.books.every((b) => picked.includes(b.id))}
+                  onClick={() => (selecting ? toggleGroup(g) : setActiveSeries(g.name))}
+                />
+              ))}
+            </div>
+          ) : null}
+
+          {active && !filtering ? (
+            <div className="sj-series-head">
+              <button className="sj-back" onClick={() => setActiveSeries("")}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="m15 18-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                全部电子书
+              </button>
+              <div className="sj-series-title">
+                <h3>{active.name}</h3>
+                <span>
+                  {active.books.length} 本
+                  {missingVolumes(active) ? " · " + missingVolumes(active) : ""}
+                </span>
+              </div>
+              <div className="sj-series-ops">
+                <button
+                  className="sj-btn"
+                  onClick={() =>
+                    setSeriesDialog({
+                      ids: active.books.map((b) => b.id),
+                      initial: active.name,
+                    })
+                  }
+                >
+                  重命名
+                </button>
+                <button
+                  className="sj-btn ghost"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `把「${active.name}」这 ${active.books.length} 本移出系列？书本身不会被删。`
+                      )
+                    ) {
+                      runAssign(active.books.map((b) => b.id), "");
+                    }
+                  }}
+                >
+                  移出系列
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {selecting ? (
+            <div className="sj-pickbar">
+              <span>已选 {picked.length} 本</span>
+              <button
+                className="sj-btn primary"
+                disabled={!picked.length}
+                onClick={() => setSeriesDialog({ ids: picked, initial: "" })}
+              >
+                归入系列
+              </button>
+              <button
+                className="sj-btn"
+                disabled={!picked.length}
+                onClick={() => runAssign(picked, "")}
+              >
+                移出系列
+              </button>
+              <button
+                className="sj-btn ghost"
+                onClick={() => {
+                  setPicked([]);
+                  setSelecting(false);
+                }}
+              >
+                取消
+              </button>
+            </div>
+          ) : null}
+
+          <div className="sj-grid">
+          {(filtering ? list : active ? active.books : grouped.loose).map((book) => (
             <div
               key={book.id}
-              className="sj-card"
-              onClick={() => setDetail(book)}
-              onDoubleClick={() => handleRead(book)}
+              className={
+                "sj-card" +
+                (picked.includes(book.id) ? " is-selected" : "") +
+                (selecting ? " is-selectable" : "")
+              }
+              onClick={() => (selecting ? togglePick(book.id) : setDetail(book))}
+              onDoubleClick={() => (selecting ? null : handleRead(book))}
             >
               <div className={book.status === "在读" ? "sj-cover is-reading" : "sj-cover"}>
+                {selecting ? (
+                  <span className={picked.includes(book.id) ? "sj-pick is-on" : "sj-pick"}>
+                    {picked.includes(book.id) ? (
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="3">
+                        <path d="m5 13 4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    ) : null}
+                  </span>
+                ) : null}
                 {bookCoverUrl(book) ? (
                   <img
                     src={bookCoverUrl(book)}
@@ -373,8 +570,26 @@ export default function EbookPage() {
               ) : null}
             </div>
           ))}
+          </div>
         </div>
       )}
+
+      {seriesDialog ? (
+        <SeriesDialog
+          title={seriesDialog.initial ? "重命名系列" : "归入系列"}
+          initial={seriesDialog.initial}
+          suggestions={seriesNames}
+          onSubmit={(name) => runAssign(seriesDialog.ids, name)}
+          onClose={() => setSeriesDialog(null)}
+        />
+      ) : null}
+      {autoGroups ? (
+        <AutoSeriesDialog
+          groups={autoGroups}
+          onConfirm={confirmAuto}
+          onClose={() => setAutoGroups(null)}
+        />
+      ) : null}
 
       {detail && (
         <BookDetail

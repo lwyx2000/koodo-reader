@@ -637,6 +637,7 @@ onBeforeUnmount(() => {
           @open="openBook"
           @read="openReader"
           @import="openImport"
+          @changed="doSync(false)"
         />
         <PhysicalBooks
           v-else-if="active === 'physical'"
@@ -645,6 +646,7 @@ onBeforeUnmount(() => {
           :filtering="filtering"
           @open="openBook"
           @import="openImport"
+          @changed="doSync(false)"
         />
         <Summary
           v-else

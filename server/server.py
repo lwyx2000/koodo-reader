@@ -105,6 +105,8 @@ db.executescript(
         status TEXT,
         tags TEXT,
         note TEXT,
+        -- 丛书/系列名：同一套书的系列名相同，书架上折叠成一个文件夹
+        series TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0
@@ -139,6 +141,14 @@ db.executescript(
 )
 db.commit()
 
+# 老库补列：CREATE TABLE IF NOT EXISTS 不会给已有表加字段
+with DB_LOCK:
+    _cols = {r["name"] for r in db.execute("PRAGMA table_info(books)").fetchall()}
+    for _name, _ddl in (("series", "series TEXT"),):
+        if _name not in _cols:
+            db.execute("ALTER TABLE books ADD COLUMN " + _ddl)
+            db.commit()
+
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
 
 
@@ -170,6 +180,14 @@ def fetch_text(url, timeout=12, referer=None):
 def clean_isbn(value):
     v = re.sub(r"[^0-9Xx]", "", str(value or ""))
     return v.upper()
+
+
+def clean_series(value):
+    """系列名规范化：去首尾空白、合并连续空白、去掉外层书名号，最长 60 字。"""
+    s = str(value or "").replace("\u3000", " ").strip()
+    s = re.sub(r"\s+", " ", s)
+    s = s.strip("《》<>\"' ")
+    return s[:60] or None
 
 
 def active_books():
@@ -261,12 +279,19 @@ def apply_changes(changes):
                 "status": b.get("status"),
                 "tags": json.dumps(tags, ensure_ascii=False),
                 "note": b.get("note"),
+                "series": clean_series(b.get("series")),
                 "updated_at": ts,
                 "deleted": 0,
             }
             cols = ",".join(fields.keys())
             marks = ",".join("?" for _ in fields)
             vals = list(fields.values())
+            # 老版本 App 不认识 series，上传时不会带这个字段，不能因此把系列清空
+            if existing and "series" not in b:
+                fields.pop("series", None)
+                cols = ",".join(fields.keys())
+                marks = ",".join("?" for _ in fields)
+                vals = list(fields.values())
             if existing:
                 sets = ",".join(k + "=?" for k in fields)
                 db.execute("UPDATE books SET " + sets + " WHERE id=?", vals + [bid])
@@ -1605,6 +1630,42 @@ def opds_query_books(where, args, order, page, per_page):
     return books[(page - 1) * per_page:page * per_page], total
 
 
+CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def cn_number(text):
+    """简单中文数字解析（1-999），够用于「第三册」「全十二卷」。"""
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    if text == "十":
+        return 10
+    if "十" in text:
+        head, _, tail = text.partition("十")
+        tens = CN_DIGITS.get(head, 1) if head else 1
+        ones = CN_DIGITS.get(tail, 0) if tail else 0
+        return tens * 10 + ones
+    return CN_DIGITS.get(text)
+
+
+def volume_number(title):
+    """从书名里猜册号：第3册 / 第三卷 / 「3：」这种前缀编号。猜不到返回 None。"""
+    s = str(title or "")
+    m = re.search(r"第\s*([0-9]{1,3}|[一二三四五六七八九十]{1,3})\s*[册卷部集]", s)
+    if m:
+        return cn_number(m.group(1))
+    m = re.search(r"([0-9]{1,3})\s*[：:、]", s)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def volume_sort_key(title):
+    n = volume_number(title)
+    return (0, n, str(title or "")) if n else (1, 0, str(title or ""))
+
+
 def render_opds_root():
     entries = [
         opds_nav_entry("全部电子书", "/opds/books", "urn:booklib:opds:all", "按最近更新排序，可翻页、可搜索"),
@@ -1612,6 +1673,7 @@ def render_opds_root():
         opds_nav_entry("正在阅读", "/opds/reading", "urn:booklib:opds:reading", "有阅读进度的书"),
         opds_nav_entry("按作者浏览", "/opds/authors", "urn:booklib:opds:authors"),
         opds_nav_entry("按标签浏览", "/opds/tags", "urn:booklib:opds:tags"),
+        opds_nav_entry("按系列浏览", "/opds/series", "urn:booklib:opds:series", "同一套书收在一起"),
     ]
     return opds_feed("我的书库", "urn:booklib:opds", "/opds", "navigation", entries, opensearch=True)
 
@@ -1682,6 +1744,33 @@ def render_opds(handler, path, query):
         return opds_book_feed("正在阅读", "/opds/reading", subset, page, per, total), OPDS_ACQ_CT
     if path in ("/opds/authors", "/opds/tags", "/opds/publishers"):
         return render_opds_group(path.rsplit("/", 1)[-1]), OPDS_NAV_CT
+    if path == "/opds/series":
+        with DB_LOCK:
+            rows = db.execute(
+                "SELECT series, COUNT(*) AS n FROM books WHERE deleted=0 AND type='ebook' "
+                "AND filename IS NOT NULL AND filename<>'' "
+                "AND series IS NOT NULL AND TRIM(series)<>'' "
+                "GROUP BY series ORDER BY n DESC, series"
+            ).fetchall()
+        entries = [
+            opds_nav_entry("%s（%d 本）" % (r["series"], r["n"]),
+                           "/opds/series/" + urllib.parse.quote(r["series"]),
+                           "urn:booklib:opds:series:" + r["series"])
+            for r in rows
+        ]
+        return opds_feed("按系列浏览", "urn:booklib:opds:series", "/opds/series",
+                         "navigation", entries), OPDS_NAV_CT
+    if path.startswith("/opds/series/"):
+        name = urllib.parse.unquote(path[len("/opds/series/"):])
+        with DB_LOCK:
+            rows = db.execute(
+                "SELECT * FROM books WHERE deleted=0 AND series=? ORDER BY updated_at DESC", (name,)
+            ).fetchall()
+        books = [row_to_book(r) for r in rows if opds_readable(row_to_book(r))]
+        books.sort(key=lambda b: volume_sort_key(b.get("title") or ""))
+        total = len(books)
+        subset = books[(int(page) - 1) * int(per):int(page) * int(per)]
+        return opds_book_feed("系列：%s" % name, path, subset, page, per, total), OPDS_ACQ_CT
     if path == "/opds/search":
         term = qparam("q").strip()
         if not term:
@@ -1787,6 +1876,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/books", "/api/books/batch/enrich", "/api/books/{id}/enrich",
                     "/api/books/find", "/api/books/import",
                     "/api/progress", "/api/isbn/{isbn}", "/api/files/{filename}",
+                    "/api/series", "/api/books/batch/series",
                     "/opds", "/opds/books", "/opds/search?q=", "/download"
                 ],
             })
@@ -1817,6 +1907,17 @@ class Handler(BaseHTTPRequestHandler):
             with DB_LOCK:
                 rows = db.execute(sql, args).fetchall()
             return send_json(self, 200, {"books": attach_progress([row_to_book(r) for r in rows]), "serverTime": now_iso()})
+
+        if path == "/api/series":
+            with DB_LOCK:
+                rows = db.execute(
+                    "SELECT series, COUNT(*) AS n FROM books "
+                    "WHERE deleted=0 AND series IS NOT NULL AND TRIM(series)<>'' "
+                    "GROUP BY series ORDER BY n DESC, series"
+                ).fetchall()
+            return send_json(self, 200, {
+                "series": [{"name": r["series"], "count": r["n"]} for r in rows],
+            })
 
         if path == "/api/progress":
             since = (query.get("since") or [""])[0]
@@ -1967,6 +2068,25 @@ class Handler(BaseHTTPRequestHandler):
             with DB_LOCK:
                 row = db.execute("SELECT * FROM books WHERE id=?", (body.get("id"),)).fetchone()
             return send_json(self, 200, {"duplicate": False, "book": row_to_book(row)})
+
+        # 把多本书归到同一个系列（书架折叠成一个文件夹）；series 传空 = 移出系列
+        if path == "/api/books/batch/series":
+            body = self.read_json()
+            ids = body.get("ids") or []
+            if not isinstance(ids, list) or not ids:
+                return send_json(self, 400, {"error": "ids 不能为空"})
+            name = clean_series(body.get("series"))
+            ts = now_iso()
+            updated = 0
+            with DB_LOCK:
+                for bid in ids[:300]:
+                    cur = db.execute(
+                        "UPDATE books SET series=?, updated_at=? WHERE id=? AND deleted=0",
+                        (name, ts, str(bid)),
+                    )
+                    updated += cur.rowcount or 0
+                db.commit()
+            return send_json(self, 200, {"ok": True, "series": name, "updated": updated})
 
         if path == "/api/progress":
             body = self.read_json()

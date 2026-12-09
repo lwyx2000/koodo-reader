@@ -97,6 +97,13 @@ export const api = {
     ),
   /** 撤销刚入库的书（服务端置 deleted） */
   removeBook: (id) => request('/api/books/' + encodeURIComponent(id), { method: 'DELETE' }, 8000),
+  /** 把多本书归到同一个系列；series 传空字符串表示移出 */
+  assignSeries: (ids, series) =>
+    request('/api/books/batch/series', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, series })
+    }, 15000),
   fileUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename),
   downloadUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename) + '?download=1',
   apkUrl: (filename) => getBase() + '/download/' + encodeURIComponent(filename || 'book-library-debug.apk'),

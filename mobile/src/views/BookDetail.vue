@@ -14,6 +14,7 @@ const form = reactive({
   ...props.book,
   // 有进度但没标状态的书，详情里也显示成「在读」，和书架保持一致
   status: props.book.status || effectiveStatus(props.book),
+  series: props.book.series || '',
   tagText: (props.book.tags || []).join('、')
 })
 
@@ -156,6 +157,8 @@ async function syncCover(force = false) {
         <select v-model="form.status">
           <option value="">未标记</option><option>想读</option><option>在读</option><option>已读</option>
         </select>
+        <label>系列 / 丛书</label>
+        <input v-model="form.series" placeholder="同一套书填同一个名字，书架上会折叠成文件夹" />
         <label>标签（用顿号或逗号分隔）</label>
         <input v-model="form.tagText" />
         <label>备注</label>

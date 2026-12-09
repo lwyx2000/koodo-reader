@@ -2949,3 +2949,218 @@ html[data-theme="night"] .tag-cached {
   transform: translateX(22px);
   background: var(--knob);
 }
+
+/* ---------- 套装书 / 系列文件夹（与 PC 端 .sj-folder 呼应） ---------- */
+
+.shelf-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 10px;
+  flex-wrap: wrap;
+}
+
+.shelf-tools .btn.sm {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.shelf-picked {
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.series-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px dashed var(--line-strong);
+}
+
+.series-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 11px 5px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.series-back svg {
+  width: 14px;
+  height: 14px;
+}
+
+.series-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.series-info b {
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.series-info span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* 文件夹卡：三层叠纸 */
+.folder-cover {
+  --cover-a: #e8dfcc;
+}
+
+.folder-sheet {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 10px var(--cover-shadow);
+  transition: transform 0.18s var(--ease);
+}
+
+.folder-sheet.s1 {
+  transform: translate(5px, -5px) rotate(1.6deg);
+}
+
+.folder-sheet.s2 {
+  transform: translate(9px, -9px) rotate(3.2deg);
+}
+
+.folder-front {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: linear-gradient(150deg, var(--cover-a), var(--cover-b));
+  box-shadow: 0 6px 16px var(--cover-shadow);
+  transition: transform 0.18s var(--ease);
+}
+
+.folder-front .tile-img,
+.folder-front .tile-ph {
+  position: absolute;
+  inset: 0;
+}
+
+.folder-count {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 2;
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fdf7ec;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.book-tile:active .folder-front {
+  transform: translateY(-1px) scale(0.99);
+}
+
+/* 整理模式的勾选标记 */
+.pick-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(253, 250, 243, 0.9);
+  background: rgba(28, 26, 22, 0.42);
+  color: #fdf7ec;
+}
+
+.pick-badge svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pick-badge.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.book-tile.is-selected .tile-cover,
+.book-tile.is-selected .folder-front {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.book-tile.is-selected .tile-flag {
+  display: none;
+}
+
+.tag-series {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* 系列命名弹层 */
+.sheet-tip {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.series-input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.series-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.series-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.series-actions {
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.series-actions .btn {
+  flex: 1;
+}

@@ -19,6 +19,8 @@ export interface ServerBook {
   status?: string | null;
   tags?: string[];
   note?: string | null;
+  /** 系列 / 丛书名：同一套书的系列名相同，书架上折叠成一个文件夹 */
+  series?: string | null;
   created_at?: string;
   updated_at?: string;
   deleted?: boolean;
@@ -126,6 +128,19 @@ export function deleteBook(id: string) {
   return request<{ id: string }>(`/books/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+/** 把多本书归到同一个系列；series 传空字符串表示移出系列 */
+export function assignSeries(ids: string[], series: string) {
+  return request<{ ok: boolean; series: string | null; updated: number }>(
+    "/books/batch/series",
+    { method: "POST", body: JSON.stringify({ ids, series }) }
+  );
+}
+
+/** 书库里已有的系列名，用于输入时给建议 */
+export function listSeriesNames() {
+  return request<{ series: Array<{ name: string; count: number }> }>("/series");
 }
 
 export function lookupIsbn(isbn: string) {
