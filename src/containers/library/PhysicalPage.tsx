@@ -4,7 +4,7 @@ import PageShell from "./PageShell";
 import BookDialog from "./BookDialog";
 import BookDetail from "./BookDetail";
 import FilterBar, { applyFilters } from "./FilterBar";
-import { useServerBooks, matches, coverLetter } from "./hooks";
+import { useServerBooks, matches, coverLetter, isReadingBook } from "./hooks";
 import {
   AutoSeriesDialog,
   SeriesDialog,
@@ -127,7 +127,7 @@ export default function PhysicalPage() {
   };
 
   const withIsbn = books.filter((b) => !!b.isbn).length;
-  const readingCount = books.filter((b) => b.status === "在读").length;
+  const readingCount = books.filter(isReadingBook).length;
   const readCount = books.filter((b) => b.status === "已读").length;
 
   return (
@@ -362,7 +362,7 @@ export default function PhysicalPage() {
 
           <div className="sj-grid">
           {(filtering ? list : active ? active.books : grouped.loose).map((book) => {
-            const reading = book.status === "在读";
+            const reading = isReadingBook(book);
             return (
               <div
                 key={book.id}

@@ -9,6 +9,9 @@ const props = defineProps({ book: { type: Object, required: true } })
 const emit = defineEmits(['close', 'read'])
 
 const syncing = ref(false)
+// 用户是否在详情里动过「系列」。没动过就不能把本地旧的 series 推上去，
+// 否则会把电脑上刚归好的系列清空（本地还没同步到那个分组）。
+const seriesTouched = ref(false)
 
 const form = reactive({
   ...props.book,
@@ -29,6 +32,15 @@ function formatSize(bytes) {
 function persisted() {
   const tags = form.tagText.split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
   const record = { ...form, tags }
+  // 编辑必须推进 updated_at：服务端靠它判断谁更新，也能让其它设备增量同步到本次改动。
+  record.updated_at = new Date().toISOString()
+  if (!seriesTouched.value) {
+    // 系列是共享字段：本地可能落后于服务端，没动过就别带上去覆盖别人归好的组。
+    delete record.series
+  } else {
+    record.series = String(form.series || '').trim()
+    record.seriesTouched = true
+  }
   saveBook(record)
   return record
 }
@@ -158,7 +170,7 @@ async function syncCover(force = false) {
           <option value="">未标记</option><option>想读</option><option>在读</option><option>已读</option>
         </select>
         <label>系列 / 丛书</label>
-        <input v-model="form.series" placeholder="同一套书填同一个名字，书架上会折叠成文件夹" />
+        <input v-model="form.series" @input="seriesTouched = true" placeholder="同一套书填同一个名字，书架上会折叠成文件夹" />
         <label>标签（用顿号或逗号分隔）</label>
         <input v-model="form.tagText" />
         <label>备注</label>

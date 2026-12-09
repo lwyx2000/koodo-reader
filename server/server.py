@@ -337,12 +337,20 @@ def apply_changes(changes):
             cols = ",".join(fields.keys())
             marks = ",".join("?" for _ in fields)
             vals = list(fields.values())
-            # 老版本 App 不认识 series，上传时不会带这个字段，不能因此把系列清空
-            if existing and "series" not in b:
-                fields.pop("series", None)
-                cols = ",".join(fields.keys())
-                marks = ",".join("?" for _ in fields)
-                vals = list(fields.values())
+            # series 是共享字段：只有明确声明「这次改了系列」才允许覆盖。
+            # 老版本 App 不带 seriesTouched，会用本地缓存的旧值（常为空）覆盖
+            # 电脑上刚归好的分组；这里一律保留服务端现值挡住这种回退。
+            # 「移出系列」走 /api/books/batch/series 专用接口，不受影响。
+            if existing:
+                cur_row = db.execute(
+                    "SELECT series FROM books WHERE id=?", (bid,)
+                ).fetchone()
+                cur_series = clean_series(cur_row["series"]) if cur_row else ""
+                if not b.get("seriesTouched"):
+                    fields["series"] = cur_series
+                    cols = ",".join(fields.keys())
+                    marks = ",".join("?" for _ in fields)
+                    vals = list(fields.values())
             # 新书没写系列时，按书名自动归入已有系列（扫进第 13 本不会掉队）。
             # 只在新建时判断：已有记录被移出系列后，同步回来不会又被塞回去。
             if not existing and not fields.get("series"):
@@ -421,13 +429,19 @@ def compute_stats(books):
         by_type[book.get("type") or "unknown"] += 1
         by_status[book.get("status") or "未标记"] += 1
         pct = float(book.get("progress") or 0)
-        if pct > 0:
-            if pct >= 99:
-                finished += 1
-            else:
-                in_progress += 1
-        # 在读：有进度但没读完，按最近一次阅读时间排序，供汇总页「继续阅读」用
-        if 0 < pct < 99:
+        status = (book.get("status") or "").strip()
+        # 与书架/App 的 effectiveStatus 同一口径：进度优先（>=99.5 已读，
+        # >0 在读），没有进度才看手动标记。避免汇总页与书架数字对不上。
+        if pct >= 99.5:
+            finished += 1
+        elif pct > 0:
+            in_progress += 1
+        elif status == "已读":
+            finished += 1
+        elif status == "在读":
+            in_progress += 1
+        # 继续阅读只列真正有进度的书：手动标了在读但没读过的，没有进度可展示
+        if 0 < pct < 99.5:
             reading_list.append(book)
         series = (book.get("series") or "").strip()
         if series:
@@ -1584,7 +1598,9 @@ def enrich_many(mode="missing", limit=50):
         fresh = [b for b in books if retryable(b)]
         skipped = len(books) - len(fresh)
         books = fresh
-    total_found = len(books) + skipped
+    # total 只算这轮真正要处理的书：跳过的书不该混进进度分母，
+    # 否则前端会显示「同步中 5/10」然后直接结束，看起来像少做了。
+    total_found = len(books)
 
     items = []
     updated = unchanged = failed = 0

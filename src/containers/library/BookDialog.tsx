@@ -108,6 +108,9 @@ export default function BookDialog({ type, book, onClose, onSaved }: Props) {
       tags: book?.tags || [],
       note: book?.note || "",
       series: form.series.trim() || null,
+      // 显式声明这次改了系列：服务端只对带标记的请求覆盖 series，
+      // 防止旧客户端用缓存里的空值抹掉电脑上归好的组
+      seriesTouched: true,
     };
     try {
       await saveBook(payload);

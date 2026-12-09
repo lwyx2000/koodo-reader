@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import type { ServerBook } from "../../services/libraryApi";
 import { bookCoverUrl } from "../../services/libraryApi";
-import { coverLetter, progressText } from "./hooks";
+import { coverLetter, progressText, isReadingBook } from "./hooks";
 
 const CN_DIGITS: Record<string, number> = {
   零: 0,
@@ -175,7 +175,7 @@ export function SeriesFolderCard({
 }) {
   const count = group.books.length;
   const covers = group.books.slice(0, 3);
-  const reading = group.books.filter((b) => b.status === "在读").length;
+  const reading = group.books.filter(isReadingBook).length;
   const pcts = group.books.map((b) => Number(b.progress || 0));
   const done = group.books.filter((b) => Number(b.progress || 0) >= 99.5).length;
   const avg = Math.round(pcts.reduce((a, b) => a + b, 0) / Math.max(1, pcts.length));

@@ -89,6 +89,18 @@ export function coverLetter(title: string) {
   return clean.slice(0, 1).toUpperCase();
 }
 
+/** 书架/汇总统一口径：进度优先，>=99.5 已读，>0 在读，没进度才看手动标记 */
+export function effectiveStatus(book: ServerBook): string {
+  const pct = Number(book.progress || 0);
+  if (pct >= 99.5) return "已读";
+  if (pct > 0) return "在读";
+  return String(book.status || "").trim();
+}
+
+export function isReadingBook(book: ServerBook): boolean {
+  return effectiveStatus(book) === "在读";
+}
+
 /** 进度文案：0 时不显示，接近读完直接说「已读完」 */
 export function progressText(book: ServerBook) {
   const pct = Number(book.progress || 0);

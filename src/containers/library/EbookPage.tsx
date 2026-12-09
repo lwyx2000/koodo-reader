@@ -6,7 +6,14 @@ import BookDialog from "./BookDialog";
 import BookDetail from "./BookDetail";
 import BatchImportDialog from "./BatchImportDialog";
 import FilterBar, { applyFilters } from "./FilterBar";
-import { useServerBooks, matches, coverLetter, progressText } from "./hooks";
+import {
+  useServerBooks,
+  matches,
+  coverLetter,
+  progressText,
+  effectiveStatus,
+  isReadingBook,
+} from "./hooks";
 import {
   AutoSeriesDialog,
   SeriesDialog,
@@ -161,7 +168,8 @@ export default function EbookPage() {
         const res = await enrichAll("missing", 50);
         if (first) {
           skipped = res.skipped || 0;
-          if (!res.total) {
+          // total 已不含被跳过的书：只有两者都是 0 才是真的没书要补
+          if (!res.total && !skipped) {
             toast("没有需要补信息的书，封面已经很齐");
             return;
           }
@@ -169,9 +177,11 @@ export default function EbookPage() {
         }
         total += res.updated;
         failed += res.failed;
-        setEnriching(
-          `同步中 ${Math.min(res.scanned, res.total)}/${res.total}…`
-        );
+        if (res.total) {
+          setEnriching(
+            `同步中 ${Math.min(res.scanned, res.total)}/${res.total}…`
+          );
+        }
         if (!res.remaining) break;
       }
       if (total) {
@@ -209,7 +219,7 @@ export default function EbookPage() {
     }
   };
 
-  const readingCount = books.filter((b) => b.status === "在读").length;
+  const readingCount = books.filter(isReadingBook).length;
 
   return (
     <PageShell
@@ -482,7 +492,7 @@ export default function EbookPage() {
               onClick={() => (selecting ? togglePick(book.id) : setDetail(book))}
               onDoubleClick={() => (selecting ? null : handleRead(book))}
             >
-              <div className={book.status === "在读" ? "sj-cover is-reading" : "sj-cover"}>
+              <div className={isReadingBook(book) ? "sj-cover is-reading" : "sj-cover"}>
                 {selecting ? (
                   <span className={picked.includes(book.id) ? "sj-pick is-on" : "sj-pick"}>
                     {picked.includes(book.id) ? (
@@ -502,7 +512,7 @@ export default function EbookPage() {
                   />
                 ) : null}
                 <div className="sj-cover-fallback">{coverLetter(book.title)}</div>
-                {book.status === "在读" ? (
+                {isReadingBook(book) ? (
                   <span className="sj-cover-flag">正在读</span>
                 ) : null}
                 <div className="sj-card-actions">
@@ -532,13 +542,13 @@ export default function EbookPage() {
                     {(book.filename || "").split(".").pop()?.toUpperCase()}
                   </span>
                 ) : null}
-                {book.status ? (
+                {effectiveStatus(book) ? (
                   <span
                     className={
-                      book.status === "在读" ? "sj-badge live" : "sj-badge"
+                      isReadingBook(book) ? "sj-badge live" : "sj-badge"
                     }
                   >
-                    {book.status}
+                    {effectiveStatus(book)}
                   </span>
                 ) : null}
                 <span>{formatSize(book.filesize)}</span>

@@ -21,6 +21,8 @@ export interface ServerBook {
   note?: string | null;
   /** 系列 / 丛书名：同一套书的系列名相同，书架上折叠成一个文件夹 */
   series?: string | null;
+  /** 上传标记：显式声明这次改了系列，服务端才允许覆盖 series 字段 */
+  seriesTouched?: boolean;
   created_at?: string;
   updated_at?: string;
   deleted?: boolean;
@@ -189,6 +191,7 @@ export function enrichBook(id: string, force = false) {
 
 export interface EnrichAllResult {
   scanned: number;
+  /** 本轮待处理的书，不含 skipped（进度分母用这个） */
   total: number;
   remaining: number;
   /** 以前试过、这几天内没查到信息的书，本轮直接跳过 */

@@ -344,6 +344,12 @@ async function persistProgress() {
   }
   const statusTouched = !!plain.statusTouched
   delete plain.statusTouched
+  if (statusTouched) {
+    // 这次要整条书目 upsert：推进时间戳让改动同步得出去，
+    // 并去掉 series（本地可能是旧值，不能覆盖服务端归好的组）
+    plain.updated_at = new Date().toISOString()
+    delete plain.series
+  }
   // 只有自动补状态那一次需要把整条书目排进同步队列，平时只推进度，避免频繁 upsert
   await saveBook(plain, statusTouched)
   queueProgress({ bookId: plain.id, percentage: plain.progress, location: plain.progress_location })
