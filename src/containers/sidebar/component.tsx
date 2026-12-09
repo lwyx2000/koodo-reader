@@ -17,6 +17,7 @@ const ROUTE_MAP: Record<string, string> = {
   physical: "physical",
   summary: "summary",
   kindle: "kindle",
+  guide: "guide",
   me: "me",
 };
 
@@ -39,6 +40,18 @@ class Sidebar extends React.Component<SidebarProps, SidebarState> {
     const mode = ROUTE_MAP[last] || "ebooks";
     this.setState({ mode });
     this.props.handleMode(mode);
+  }
+  // 页面内程序化跳转（汇总页「书库体检」→ 电子书筛选）时同步菜单高亮，
+  // 浏览器前进 / 后退也走这里，否则左侧会一直停在旧菜单上。
+  componentDidUpdate(prevProps: SidebarProps) {
+    const path = this.props.location?.pathname || "";
+    if (path === (prevProps.location?.pathname || "")) return;
+    const last = path.split("/").filter(Boolean).pop() || "";
+    const mode = ROUTE_MAP[last] || "ebooks";
+    if (mode !== this.state.mode) {
+      this.setState({ mode });
+      this.props.handleMode(mode);
+    }
   }
   handleSidebar = (mode: string) => {
     this.setState({ mode });

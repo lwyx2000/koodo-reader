@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useHistory, useLocation } from "react-router-dom";
 import toast from "react-hot-toast";
 import PageShell from "./PageShell";
 import BookDialog from "./BookDialog";
@@ -37,6 +38,8 @@ const SORTS: { key: SortKey; label: string }[] = [
 
 export default function EbookPage() {
   const { books, loading, error, reload } = useServerBooks("ebook");
+  const location = useLocation();
+  const history = useHistory();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("recent");
   const [status, setStatus] = useState("");
@@ -47,12 +50,22 @@ export default function EbookPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [enriching, setEnriching] = useState("");
 
+  // 汇总页「书库体检」跳过来时带 ?need=cover|isbn|file|author
+  const need = new URLSearchParams(location.search).get("need") || "";
+  const NEED_LABEL: Record<string, string> = {
+    cover: "封面",
+    isbn: "ISBN",
+    file: "文件",
+    author: "作者",
+  };
+
   const list = useMemo(() => {
-    const filtered = applyFilters(
-      books.filter((b) => matches(b, query)),
-      status,
-      tag
-    );
+    let base = books.filter((b) => matches(b, query));
+    if (need === "cover") base = base.filter((b) => !b.cover_url);
+    if (need === "isbn") base = base.filter((b) => !b.isbn);
+    if (need === "file") base = base.filter((b) => !b.filename);
+    if (need === "author") base = base.filter((b) => !(b.author || "").trim());
+    const filtered = applyFilters(base, status, tag);
     const sorted = [...filtered];
     if (sort === "title") {
       sorted.sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN"));
@@ -64,9 +77,9 @@ export default function EbookPage() {
       sorted.sort((a, b) => (b.filesize || 0) - (a.filesize || 0));
     }
     return sorted;
-  }, [books, query, sort, status, tag]);
+  }, [books, query, sort, status, tag, need]);
 
-  const filtering = !!query || !!status || !!tag;
+  const filtering = !!query || !!status || !!tag || !!need;
 
   // ---------- 系列（套装书折叠） ----------
   const [activeSeries, setActiveSeries] = useState("");
@@ -199,6 +212,8 @@ export default function EbookPage() {
           <i className={error ? "sj-dot off" : "sj-dot on"} />
           {error
             ? "书库未连接"
+            : need
+            ? `待补${NEED_LABEL[need] || "资料"} ${list.length} 本`
             : `共 ${books.length} 本 · 正在读 ${readingCount}`}
         </>
       }
@@ -277,9 +292,19 @@ export default function EbookPage() {
               </option>
             ))}
           </select>
-          <span className="sj-badge grey">
-            {filtering ? `筛选出 ${list.length} 本` : `${books.length} 本电子书`}
-          </span>
+          {need ? (
+            <span
+              className="sj-badge need"
+              title="点击清除这项筛选"
+              onClick={() => history.replace("/manager/ebooks")}
+            >
+              待补{NEED_LABEL[need] || ""} · {list.length} 本 ×
+            </span>
+          ) : (
+            <span className="sj-badge grey">
+              {filtering ? `筛选出 ${list.length} 本` : `${books.length} 本电子书`}
+            </span>
+          )}
         </>
       }
     >
@@ -327,9 +352,17 @@ export default function EbookPage() {
               <path d="M19 18v3H6.5A2.5 2.5 0 0 1 4 18.5" stroke="currentColor" strokeWidth="1.6" />
             </svg>
           </div>
-          <h3>{filtering ? "没有匹配的电子书" : "书架上还没有电子书"}</h3>
+          <h3>
+            {need
+              ? "这一类都补全了"
+              : filtering
+              ? "没有匹配的电子书"
+              : "书架上还没有电子书"}
+          </h3>
           <p>
-            {filtering
+            {need
+              ? `没有缺${NEED_LABEL[need] || "资料"}的电子书，回汇总页看看别的。`
+              : filtering
               ? "换个关键词，或清空状态 / 标签筛选试试。"
               : "导入 EPUB、PDF、MOBI 等文件，文件会存到服务器，App 与电脑看到的是同一份书库。"}
           </p>

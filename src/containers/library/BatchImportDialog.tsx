@@ -10,6 +10,8 @@ import {
 
 const ACCEPT =
   ".epub,.pdf,.mobi,.azw3,.azw,.txt,.fb2,.cbz,.cbr,.md,.docx,.html";
+/** 拖拽进来的文件不走 accept 过滤，用它兜底 */
+const ALLOWED_EXT = new Set(ACCEPT.split(","));
 
 type Status =
   | "wait"
@@ -86,7 +88,14 @@ export default function BatchImportDialog({
       const seen = new Set(prev.map((r) => `${r.file.name}|${r.file.size}`));
       const next = [...prev];
       let skipped = 0;
+      let rejected = 0;
       for (const f of arr) {
+        // 拖拽不受 accept 限制，这里自己拦一下，别把压缩包、安装程序传上来
+        const ext = "." + (f.name.split(".").pop() || "").toLowerCase();
+        if (!ALLOWED_EXT.has(ext)) {
+          rejected += 1;
+          continue;
+        }
         const sig = `${f.name}|${f.size}`;
         if (seen.has(sig)) {
           skipped += 1;
@@ -99,6 +108,7 @@ export default function BatchImportDialog({
           status: "wait",
         });
       }
+      if (rejected) toast.error(`${rejected} 个文件格式不支持，已跳过`);
       if (skipped) toast(`${skipped} 个文件已在列表里，跳过`);
       return next;
     });

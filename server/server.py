@@ -405,6 +405,12 @@ def compute_stats(books):
     recent30 = 0
     in_progress = 0
     finished = 0
+    series_counter = Counter()
+    no_cover = 0
+    no_isbn = 0
+    no_file = 0
+    no_author = 0
+    reading_list = []
 
     for book in books:
         by_type[book.get("type") or "unknown"] += 1
@@ -415,6 +421,22 @@ def compute_stats(books):
                 finished += 1
             else:
                 in_progress += 1
+        # 在读：有进度但没读完，按最近一次阅读时间排序，供汇总页「继续阅读」用
+        if 0 < pct < 99:
+            reading_list.append(book)
+        series = (book.get("series") or "").strip()
+        if series:
+            series_counter[series] += 1
+        # 体检只看电子书：点进去落在电子书页，数字与列表必须对得上
+        if book.get("type") == "ebook":
+            if not book.get("cover_url"):
+                no_cover += 1
+            if not book.get("isbn"):
+                no_isbn += 1
+            if not book.get("filename"):
+                no_file += 1
+            if not (book.get("author") or "").strip():
+                no_author += 1
         for tag in book.get("tags") or []:
             tag = str(tag).strip()
             if tag:
@@ -447,6 +469,14 @@ def compute_stats(books):
         key = "%04d-%02d" % (year, month)
         monthly.append({"month": key, "count": by_month.get(key, 0)})
 
+    reading_list.sort(
+        key=lambda b: (b.get("progress_at") or b.get("updated_at") or ""), reverse=True
+    )
+    recent_books = sorted(
+        books, key=lambda b: (b.get("created_at") or ""), reverse=True
+    )[:8]
+    last_added = max([b.get("created_at") or "" for b in books] or [""])
+
     return {
         "total": len(books),
         "ebook": by_type.get("ebook", 0),
@@ -465,6 +495,22 @@ def compute_stats(books):
         "withCover": with_cover,
         "inProgress": in_progress,
         "finished": finished,
+        # ---- 汇总页「驾驶舱」用的延伸数据 ----
+        "seriesCount": len(series_counter),
+        "seriesBooks": sum(series_counter.values()),
+        "topSeries": [
+            {"name": name, "count": count}
+            for name, count in series_counter.most_common(6)
+        ],
+        "needs": {
+            "cover": no_cover,
+            "isbn": no_isbn,
+            "file": no_file,
+            "author": no_author,
+        },
+        "readingList": reading_list[:6],
+        "recentBooks": recent_books,
+        "lastAddedAt": last_added or None,
         "generatedAt": now_iso(),
     }
 

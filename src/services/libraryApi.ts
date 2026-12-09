@@ -49,6 +49,17 @@ export interface LibraryStats {
   inProgress?: number;
   finished?: number;
   generatedAt?: string;
+  /** 系列（套装书）总数与覆盖册数 */
+  seriesCount?: number;
+  seriesBooks?: number;
+  topSeries?: { name: string; count: number }[];
+  /** 书库体检：缺封面 / 缺 ISBN / 电子书缺文件 / 缺作者 */
+  needs?: { cover: number; isbn: number; file: number; author: number };
+  /** 在读（有进度未读完），按最近阅读排序 */
+  readingList?: ServerBook[];
+  /** 最近入库的 8 本 */
+  recentBooks?: ServerBook[];
+  lastAddedAt?: string | null;
 }
 
 function guessDefaultBase() {
