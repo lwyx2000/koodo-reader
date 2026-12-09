@@ -1326,3 +1326,83 @@ html.skin-night .sj-badge.fmt.epub {
   cursor: default;
 }
 
+
+/* ---------- Kindle / OPDS 使用说明 ---------- */
+.sj-kindle {
+  display: grid;
+  gap: 18px;
+  max-width: 940px;
+}
+
+.sj-kindle-url {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0 10px;
+}
+
+.sj-kindle-url code {
+  flex: 1;
+  min-width: 260px;
+  padding: 12px 14px;
+  border: 1px solid var(--dr-accent-soft, #e2d5c3);
+  border-radius: 8px;
+  background: var(--dr-paper-2, rgba(255, 255, 255, 0.5));
+  font-size: 14px;
+  word-break: break-all;
+  color: var(--dr-ink, #3a2c1a);
+}
+
+.sj-kindle-steps,
+.sj-kindle-qa {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sj-kindle-steps li {
+  display: flex;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px dashed var(--dr-accent-soft, #e2d5c3);
+}
+
+.sj-kindle-steps li:last-child,
+.sj-kindle-qa > div:last-child {
+  border-bottom: none;
+}
+
+.sj-kindle-n {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--dr-accent, #9d5327);
+  color: #fdf7ec;
+  font-size: 13px;
+  line-height: 26px;
+  text-align: center;
+}
+
+.sj-kindle-steps strong,
+.sj-kindle-qa strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dr-ink, #3a2c1a);
+  margin-bottom: 4px;
+}
+
+.sj-kindle-steps p,
+.sj-kindle-qa p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--dr-muted, #6b5c47);
+}
+
+.sj-kindle-qa > div {
+  padding: 12px 0;
+  border-bottom: 1px dashed var(--dr-accent-soft, #e2d5c3);
+}

@@ -1,6 +1,7 @@
 import EbookPage from "../containers/library/EbookPage";
 import PhysicalPage from "../containers/library/PhysicalPage";
 import StatsPage from "../containers/library/StatsPage";
+import KindlePage from "../containers/library/KindlePage";
 import MePage from "../containers/library/MePage";
 import LoadingPage from "../containers/loadingPage";
 
@@ -10,6 +11,7 @@ export const routes = [
   { path: "/manager/ebooks", component: EbookPage },
   { path: "/manager/physical", component: PhysicalPage },
   { path: "/manager/summary", component: StatsPage },
+  { path: "/manager/kindle", component: KindlePage },
   { path: "/manager/me", component: MePage },
   { path: "/manager/home", component: EbookPage },
   { path: "/manager/empty", component: EbookPage },

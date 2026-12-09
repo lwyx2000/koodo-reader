@@ -16,6 +16,7 @@ const ROUTE_MAP: Record<string, string> = {
   ebooks: "ebooks",
   physical: "physical",
   summary: "summary",
+  kindle: "kindle",
   me: "me",
 };
 
