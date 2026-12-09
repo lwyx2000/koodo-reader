@@ -1,11 +1,14 @@
 <script setup>
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { api } from '../api'
 import { saveBook, deleteBook } from '../db'
 import { effectiveStatus } from '../bookState'
+import { showToast } from '../ui/toast'
 
 const props = defineProps({ book: { type: Object, required: true } })
 const emit = defineEmits(['close', 'read'])
+
+const syncing = ref(false)
 
 const form = reactive({
   ...props.book,
@@ -44,6 +47,38 @@ function remove() {
   deleteBook(form.id)
   emit('close')
 }
+
+/** 同步封面：服务端优先读 EPUB 内嵌，PDF/mobi 等按书名联网查 */
+async function syncCover(force = false) {
+  if (syncing.value) return
+  syncing.value = true
+  try {
+    const res = await api.enrichBook(form.id, force)
+    if (res && res.error) {
+      showToast('同步失败：' + res.error, 3500)
+      return
+    }
+    const book = res && res.book ? res.book : null
+    const updated = (res && res.updated) || {}
+    if (book) {
+      // 服务端已写好，本地静默更新，避免同步时把旧封面推回去
+      const local = { ...props.book, ...book, updated_at: book.updated_at || new Date().toISOString() }
+      await saveBook(local, false)
+      Object.assign(form, book)
+      form.tagText = (book.tags || []).join('、')
+    } else {
+      Object.assign(form, updated)
+    }
+    emit('saved')
+    const n = Object.keys(updated).length
+    if (n) showToast(`已同步 ${n} 项信息`)
+    else showToast((res && res.message) || '信息与现有记录一致')
+  } catch (e) {
+    showToast('同步失败：' + ((e && e.message) || '请确认书库服务可用'), 3500)
+  } finally {
+    syncing.value = false
+  }
+}
 </script>
 
 <template>
@@ -66,7 +101,17 @@ function remove() {
     </div>
 
     <div class="detail-body">
-      <img v-if="form.cover_url" class="detail-cover" :src="api.coverUrl(form.cover_url)" alt="" />
+      <div class="detail-cover-wrap">
+        <img v-if="form.cover_url" class="detail-cover" :src="api.coverUrl(form.cover_url)" alt="" />
+        <button
+          v-if="form.type === 'ebook' && form.filename"
+          class="btn detail-sync-btn"
+          :disabled="syncing"
+          @click="syncCover(!!form.cover_url)"
+        >
+          {{ syncing ? '正在查找封面…' : form.cover_url ? '重新同步封面' : '同步封面' }}
+        </button>
+      </div>
 
       <div class="settings-card">
         <div class="type-row">

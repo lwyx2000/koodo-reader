@@ -144,10 +144,11 @@ export interface EnrichResult {
   message?: string;
 }
 
-/** 用电子书文件自带的元数据与封面补全书目（服务端解析 EPUB） */
-export function enrichBook(id: string) {
+/** 同步封面与书目信息：EPUB 读内嵌，其它格式按书名联网查；force 重新查 */
+export function enrichBook(id: string, force = false) {
   return request<EnrichResult>(`/books/${encodeURIComponent(id)}/enrich`, {
     method: "POST",
+    body: JSON.stringify({ force }),
   });
 }
 

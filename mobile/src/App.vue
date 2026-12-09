@@ -695,6 +695,7 @@ onBeforeUnmount(() => {
       :book="selected"
       @close="selected = null; reload(); doSync(false)"
       @read="selected = null; openReader($event)"
+      @saved="reload(); refresh()"
     />
 
     <Reader v-if="readerBook" :book="readerBook" @close="closeReader" @progress="onReaderProgress" />

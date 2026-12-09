@@ -78,7 +78,7 @@ export default function EbookPage() {
     reload(true);
   };
 
-  /** 批量从 EPUB 里取封面与元数据，先把缺的补齐 */
+  /** 批量补封面：EPUB 读内嵌，PDF/mobi 等按书名联网查，先把缺的补齐 */
   const handleEnrichAll = async () => {
     if (enriching) return;
     setEnriching("准备中…");
@@ -158,7 +158,7 @@ export default function EbookPage() {
             className="sj-btn"
             onClick={handleEnrichAll}
             disabled={!!enriching}
-            title="从 EPUB 文件里批量补书名、作者、出版社与封面，已有信息不动"
+            title="批量补书名、作者、出版社与封面：EPUB 从文件里取，PDF/mobi 等按书名联网查，已有信息不动"
           >
             {enriching || "批量补封面"}
           </button>

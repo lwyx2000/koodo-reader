@@ -84,6 +84,17 @@ export const api = {
       },
       15000
     ),
+  /** 同步封面与书目信息：EPUB 读内嵌，其它格式按书名联网查；force 重新查 */
+  enrichBook: (id, force = false) =>
+    request(
+      '/api/books/' + encodeURIComponent(id) + '/enrich',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force })
+      },
+      60000
+    ),
   /** 撤销刚入库的书（服务端置 deleted） */
   removeBook: (id) => request('/api/books/' + encodeURIComponent(id), { method: 'DELETE' }, 8000),
   fileUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename),
