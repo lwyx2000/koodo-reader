@@ -1452,6 +1452,263 @@ def enrich_many(mode="missing", limit=50):
     }
 
 
+# ---- OPDS 目录（Kindle 越狱装 KOReader 后直接连书库） --------------------
+# OPDS 1.1 是阅读器通用的「书架协议」，KOReader 原生支持：填一个地址就能
+# 浏览书库、搜索、在线打开或下载电子书，不需要邮箱、数据线或外网账号。
+
+OPDS_NAV_CT = "application/atom+xml;profile=opds-catalog;kind=navigation"
+OPDS_ACQ_CT = "application/atom+xml;profile=opds-catalog;kind=acquisition"
+OPDS_SEARCH_CT = "application/opensearchdescription+xml"
+OPDS_MIME = {
+    ".epub": "application/epub+zip",
+    ".pdf": "application/pdf",
+    ".mobi": "application/x-mobipocket-ebook",
+    ".azw3": "application/x-mobipocket-ebook",
+    ".azw": "application/x-mobipocket-ebook",
+    ".txt": "text/plain",
+    ".djvu": "image/vnd.djvu",
+    ".fb2": "application/x-fb2",
+}
+
+
+def xesc(value):
+    """XML 文本/属性转义（html.escape 对 XML 同样适用）。"""
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def opds_link(rel, href, ctype=None, title=None, length=None):
+    attrs = 'rel="%s" href="%s"' % (xesc(rel), xesc(href))
+    if ctype:
+        attrs += ' type="%s"' % xesc(ctype)
+    if title:
+        attrs += ' title="%s"' % xesc(title)
+    if length:
+        attrs += ' length="%s"' % int(length)
+    return "<link %s/>" % attrs
+
+
+def opds_feed(title, feed_id, self_href, kind, entries, extra_links=None, opensearch=None):
+    ctype = OPDS_NAV_CT if kind == "navigation" else OPDS_ACQ_CT
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<feed xmlns="http://www.w3.org/2005/Atom" '
+        'xmlns:opds="http://opds-spec.org/2010/catalog" '
+        'xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">',
+        "<id>%s</id>" % xesc(feed_id),
+        "<title>%s</title>" % xesc(title),
+        "<updated>%s</updated>" % xesc(now_iso()),
+        "<author><name>我的书库</name></author>",
+        opds_link("self", self_href, ctype),
+        opds_link("start", "/opds", OPDS_NAV_CT, "书库首页"),
+    ]
+    if extra_links:
+        parts.extend(extra_links)
+    if opensearch:
+        parts.append(opds_link("search", "/opds/search.xml", OPDS_SEARCH_CT, "搜索书库"))
+    parts.extend(entries)
+    parts.append("</feed>")
+    return "".join(parts)
+
+
+def opds_nav_entry(title, href, uid=None, summary=None):
+    e = [
+        "<entry>",
+        "<id>%s</id>" % xesc(uid or href),
+        "<title>%s</title>" % xesc(title),
+        "<updated>%s</updated>" % xesc(now_iso()),
+    ]
+    if summary:
+        e.append("<summary>%s</summary>" % xesc(summary))
+    e.append(opds_link("subsection", href, OPDS_ACQ_CT))
+    e.append("</entry>")
+    return "".join(e)
+
+
+def opds_readable(book):
+    """只把真正有文件的电子书放进 OPDS，避免出现点了下载却 404 的书。"""
+    if book.get("deleted") or book.get("type") != "ebook":
+        return False
+    fn = book.get("filename")
+    return bool(fn) and bool(safe_path(fn)) and os.path.isfile(safe_path(fn))
+
+
+def opds_book_entry(book):
+    fn = book.get("filename") or ""
+    title = book.get("title") or os.path.splitext(os.path.basename(fn))[0] or "未命名"
+    author = (book.get("author") or "").strip() or "未知作者"
+    e = [
+        "<entry>",
+        "<id>%s</id>" % xesc("urn:booklib:" + str(book.get("id"))),
+        "<title>%s</title>" % xesc(title),
+        "<author><name>%s</name></author>" % xesc(author),
+        "<updated>%s</updated>" % xesc(book.get("updated_at") or now_iso()),
+    ]
+    summary = (book.get("summary") or book.get("note") or "").strip()
+    if summary:
+        e.append("<summary>%s</summary>" % xesc(summary[:1000]))
+    if book.get("publisher"):
+        e.append("<dc:publisher xmlns:dc=\"http://purl.org/dc/elements/1.1/\">%s</dc:publisher>"
+                 % xesc(book["publisher"]))
+    for tag in (book.get("tags") or []):
+        e.append('<category term="%s" label="%s"/>' % (xesc(tag), xesc(tag)))
+    cover = book.get("cover_url")
+    if cover:
+        href = cover if cover.startswith("/") else "/api/covers/" + cover
+        e.append(opds_link("http://opds-spec.org/image", href, "image/jpeg"))
+        e.append(opds_link("http://opds-spec.org/image/thumbnail", href, "image/jpeg"))
+    ext = os.path.splitext(fn)[1].lower()
+    e.append(opds_link(
+        "http://opds-spec.org/acquisition",
+        "/api/files/" + urllib.parse.quote(fn),
+        OPDS_MIME.get(ext, "application/octet-stream"),
+        "下载/在线阅读",
+        book.get("filesize"),
+    ))
+    e.append("</entry>")
+    return "".join(e)
+
+
+def opds_book_feed(title, self_href, books, page=1, per_page=50, total=None, extra_links=None):
+    page = max(1, int(page or 1))
+    per_page = max(1, min(int(per_page or 50), 200))
+    total = total if total is not None else len(books)
+    entries = [opds_book_entry(b) for b in books]
+    links = list(extra_links or [])
+    # OpenSearch 分页信息，KOReader 据此显示「下一页」
+    links.append('<opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">%d</opensearch:totalResults>' % total)
+    links.append('<opensearch:startIndex xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">%d</opensearch:startIndex>' % ((page - 1) * per_page + 1))
+    links.append('<opensearch:itemsPerPage xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">%d</opensearch:itemsPerPage>' % per_page)
+    def page_href(p):
+        sep = "&" if "?" in self_href else "?"
+        return "%s%spage=%d&per_page=%d" % (self_href, sep, p, per_page)
+    pages = max(1, (total + per_page - 1) // per_page)
+    if page > 1:
+        links.append(opds_link("previous", page_href(page - 1), OPDS_ACQ_CT, "上一页"))
+    if page < pages:
+        links.append(opds_link("next", page_href(page + 1), OPDS_ACQ_CT, "下一页"))
+    return opds_feed(title, self_href, self_href, "acquisition", entries, links, opensearch=True)
+
+
+def opds_query_books(where, args, order, page, per_page):
+    """按条件查电子书，同时返回总数（不含 deleted / 无文件）。"""
+    page = max(1, int(page or 1))
+    per_page = max(1, min(int(per_page or 50), 200))
+    where_sql = "deleted=0 AND type='ebook' AND filename IS NOT NULL AND filename<>''"
+    if where:
+        where_sql += " AND " + where
+    with DB_LOCK:
+        rows = db.execute("SELECT * FROM books WHERE " + where_sql + " ORDER BY " + order, args).fetchall()
+    books = [row_to_book(r) for r in rows]
+    # 文件被手工删掉的书直接跳过，避免 Kindle 点了下载 404
+    books = [b for b in books if opds_readable(b)]
+    total = len(books)
+    return books[(page - 1) * per_page:page * per_page], total
+
+
+def render_opds_root():
+    entries = [
+        opds_nav_entry("全部电子书", "/opds/books", "urn:booklib:opds:all", "按最近更新排序，可翻页、可搜索"),
+        opds_nav_entry("最近添加", "/opds/recent", "urn:booklib:opds:recent", "最新入库的电子书"),
+        opds_nav_entry("正在阅读", "/opds/reading", "urn:booklib:opds:reading", "有阅读进度的书"),
+        opds_nav_entry("按作者浏览", "/opds/authors", "urn:booklib:opds:authors"),
+        opds_nav_entry("按标签浏览", "/opds/tags", "urn:booklib:opds:tags"),
+    ]
+    return opds_feed("我的书库", "urn:booklib:opds", "/opds", "navigation", entries, opensearch=True)
+
+
+def render_opds_search_xml():
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">'
+        '<ShortName>搜索我的书库</ShortName>'
+        '<Description>按书名、作者、出版社或标签搜索电子书</Description>'
+        '<InputEncoding>UTF-8</InputEncoding>'
+        '<Url type="%s" template="/opds/search?q={searchTerms}"/>' % OPDS_ACQ_CT
+        + '</OpenSearchDescription>'
+    )
+
+
+def render_opds_group(kind):
+    """作者 / 标签 / 出版社导航页。"""
+    field = {"authors": "author", "tags": "tags", "publishers": "publishers"}.get(kind)
+    if not field:
+        return None
+    with DB_LOCK:
+        rows = db.execute(
+            "SELECT * FROM books WHERE deleted=0 AND type='ebook' AND filename IS NOT NULL AND filename<>''"
+        ).fetchall()
+    books = [row_to_book(r) for r in rows if opds_readable(row_to_book(r))]
+    counts = {}
+    for b in books:
+        values = b.get("tags") if field == "tags" else [b.get(field)]
+        for v in (values or []):
+            v = str(v).strip()
+            if v:
+                counts[v] = counts.get(v, 0) + 1
+    target = {"authors": "author", "tags": "tag", "publishers": "publisher"}[kind]
+    entries = [
+        opds_nav_entry("%s（%d）" % (name, n), "/opds/%s/%s" % (target, urllib.parse.quote(name)),
+                       "urn:booklib:opds:%s:%s" % (kind, name))
+        for name, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    return opds_feed("按%s浏览" % {"authors": "作者", "tags": "标签", "publishers": "出版社"}[kind],
+                     "urn:booklib:opds:" + kind, "/opds/" + kind, "navigation", entries)
+
+
+def render_opds(handler, path, query):
+    """路由分发：返回 (xml, content_type)，未知路径返回 None。"""
+    qparam = lambda k: (query.get(k) or [""])[0]
+    page, per = qparam("page") or 1, qparam("per_page") or 50
+    if path == "/opds":
+        return render_opds_root(), OPDS_NAV_CT
+    if path == "/opds/search.xml":
+        return render_opds_search_xml(), OPDS_SEARCH_CT
+    if path == "/opds/books":
+        books, total = opds_query_books("", [], "updated_at DESC", page, per)
+        return opds_book_feed("全部电子书", "/opds/books", books, page, per, total), OPDS_ACQ_CT
+    if path == "/opds/recent":
+        books, total = opds_query_books("", [], "created_at DESC", page, per)
+        return opds_book_feed("最近添加", "/opds/recent", books, page, per, total), OPDS_ACQ_CT
+    if path == "/opds/reading":
+        with DB_LOCK:
+            ids = [r["book_id"] for r in db.execute(
+                "SELECT book_id FROM progress WHERE percentage>0 ORDER BY updated_at DESC"
+            ).fetchall()]
+        books, total = opds_query_books("", [], "updated_at DESC", 1, 500)
+        order = {bid: i for i, bid in enumerate(ids)}
+        books = sorted([b for b in books if b["id"] in order], key=lambda b: order[b["id"]])
+        total = len(books)
+        subset = books[(int(page) - 1) * int(per):int(page) * int(per)]
+        return opds_book_feed("正在阅读", "/opds/reading", subset, page, per, total), OPDS_ACQ_CT
+    if path in ("/opds/authors", "/opds/tags", "/opds/publishers"):
+        return render_opds_group(path.rsplit("/", 1)[-1]), OPDS_NAV_CT
+    if path == "/opds/search":
+        term = qparam("q").strip()
+        if not term:
+            return opds_book_feed("搜索", "/opds/search", [], page, per, 0), OPDS_ACQ_CT
+        like = "%" + term + "%"
+        books, total = opds_query_books(
+            "(title LIKE ? OR author LIKE ? OR publisher LIKE ? OR tags LIKE ? OR isbn LIKE ? OR filename LIKE ?)",
+            [like] * 6, "updated_at DESC", page, per,
+        )
+        return opds_book_feed("搜索：%s" % term,
+                              "/opds/search?q=" + urllib.parse.quote(term),
+                              books, page, per, total), OPDS_ACQ_CT
+    for prefix, field in (("/opds/author/", "author"), ("/opds/tag/", "tags"),
+                          ("/opds/publisher/", "publisher")):
+        if path.startswith(prefix):
+            value = urllib.parse.unquote(path[len(prefix):])
+            if field == "tags":
+                books, total = opds_query_books("tags LIKE ?", ["%\"%s\"%" % value],
+                                                "updated_at DESC", page, per)
+            else:
+                books, total = opds_query_books(field + "=?", [value],
+                                                "updated_at DESC", page, per)
+            return opds_book_feed("%s：%s" % ({"author": "作者", "tags": "标签", "publisher": "出版社"}[field], value),
+                                  path, books, page, per, total), OPDS_ACQ_CT
+    return None
+
+
 def send_json(handler, code, obj):
     body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     handler.send_response(code)
@@ -1488,6 +1745,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return send_json(self, 200, {"ok": True, "time": now_iso()})
 
+        # OPDS 目录：KOReader / 其他阅读器用这个地址连书库
+        if path == "/opds" or path.startswith("/opds/"):
+            result = render_opds(self, path, query)
+            if result:
+                xml, ctype = result
+                return self.send_xml(xml, ctype)
+
         if path == "/api/stats":
             return send_json(self, 200, compute_stats(attach_progress(active_books())))
 
@@ -1523,7 +1787,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/books", "/api/books/batch/enrich", "/api/books/{id}/enrich",
                     "/api/books/find", "/api/books/import",
                     "/api/progress", "/api/isbn/{isbn}", "/api/files/{filename}",
-                    "/download"
+                    "/opds", "/opds/books", "/opds/search?q=", "/download"
                 ],
             })
 
@@ -1604,6 +1868,16 @@ class Handler(BaseHTTPRequestHandler):
         body = content.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_xml(self, content, ctype=OPDS_NAV_CT):
+        body = content.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Cache-Control", "no-store")
