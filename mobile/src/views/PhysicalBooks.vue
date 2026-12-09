@@ -97,7 +97,7 @@ async function doAssign(ids, name) {
 }
 async function detect() {
   const groups = detectSeries(list.value).filter((g) => !seriesNames.value.includes(g.name))
-  if (!groups.length) return showToast('没发现明显的套装，可以点「整理」自己勾选')
+  if (!groups.length) return showToast('没发现明显的套装，可以点「归入系列」自己勾选')
   let total = 0
   for (const g of groups) {
     const ok = window.confirm(
@@ -154,7 +154,7 @@ async function detect() {
       </template>
       <template v-else>
         <button class="btn sm" @click="detect">自动识别套装</button>
-        <button class="btn sm" @click="startSelect">整理</button>
+        <button class="btn sm" @click="startSelect">归入系列</button>
       </template>
     </div>
 

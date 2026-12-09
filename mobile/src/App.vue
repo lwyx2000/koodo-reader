@@ -48,6 +48,10 @@ const searchInput = ref(null)
 const sortMode = ref('recent')
 const filterStatus = ref('')
 const filterTag = ref('')
+/** 汇总页「书库体检」带过来的待补项：cover / isbn / file / author */
+const filterNeed = ref('')
+const NEED_LABEL = { cover: '待补封面', isbn: '待补 ISBN', file: '缺电子文件', author: '待补作者' }
+const needLabel = computed(() => NEED_LABEL[filterNeed.value] || '')
 
 const scroller = ref(null)
 const navEl = ref(null)
@@ -108,6 +112,10 @@ const filteredBooks = computed(() => {
   if (filterTag.value) {
     list = list.filter((b) => (b.tags || []).some((t) => String(t).trim() === filterTag.value))
   }
+  if (filterNeed.value === 'cover') list = list.filter((b) => !b.cover_url)
+  else if (filterNeed.value === 'isbn') list = list.filter((b) => !String(b.isbn || '').trim())
+  else if (filterNeed.value === 'file') list = list.filter((b) => !String(b.filename || '').trim())
+  else if (filterNeed.value === 'author') list = list.filter((b) => !String(b.author || '').trim())
   const q = query.value.trim().toLowerCase()
   if (q) {
     list = list.filter((b) =>
@@ -127,7 +135,9 @@ const tabBooks = computed(() =>
   isListTab.value ? activeBooks.value.filter((b) => b.type === active.value) : []
 )
 
-const filtering = computed(() => !!query.value.trim() || !!filterStatus.value || !!filterTag.value)
+const filtering = computed(
+  () => !!query.value.trim() || !!filterStatus.value || !!filterTag.value || !!filterNeed.value
+)
 
 const tabCount = computed(() => {
   if (active.value === 'summary') return activeBooks.value.length
@@ -138,6 +148,7 @@ const tabCount = computed(() => {
 const sectionEyebrow = computed(() => {
   if (active.value === 'summary') return '阅读数据'
   if (query.value.trim()) return '搜索结果'
+  if (filterNeed.value) return '书库体检'
   if (filterStatus.value || filterTag.value) return '筛选结果'
   return '我的书架'
 })
@@ -257,6 +268,7 @@ function switchTab(key) {
   active.value = key
   filterStatus.value = ''
   filterTag.value = ''
+  filterNeed.value = ''
   searchOpen.value = false
   query.value = ''
 }
@@ -270,6 +282,7 @@ function jumpToFilter(payload = {}) {
   active.value = type === 'ebook' ? 'ebook' : 'physical'
   filterStatus.value = payload.status || ''
   filterTag.value = payload.tag || ''
+  filterNeed.value = payload.need || ''
   query.value = payload.query || ''
   searchOpen.value = !!payload.query
   if (scroller.value) scroller.value.scrollTop = 0
@@ -628,6 +641,11 @@ onBeforeUnmount(() => {
           @update:status="filterStatus = $event"
           @update:tag="filterTag = $event"
         />
+
+        <div v-if="filterNeed" class="need-banner">
+          <span>只看「{{ needLabel }}」的书</span>
+          <button @click="filterNeed = ''">清除</button>
+        </div>
 
         <Ebooks
           v-if="active === 'ebook'"

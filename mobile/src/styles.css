@@ -55,6 +55,15 @@
   --notice-line: #ecd9a8;
   --hero-a: #fbf7ee;
   --hero-b: #f1e8d7;
+  /* 汇总页总览卡的分层受光，夜间换成极低透明度的冷光，避免黑底上冒白斑 */
+  --gloss-a: #fffdf9;
+  --gloss-b: #fbf2e1;
+  --gloss-top: rgba(255, 255, 255, 0.95);
+  --gloss-core: rgba(255, 255, 255, 1);
+  --gloss-warm: rgba(248, 203, 146, 0.45);
+  --gloss-sheen: rgba(255, 255, 255, 0.8);
+  --gloss-edge: rgba(157, 83, 39, 0.14);
+  --gloss-shadow: rgba(157, 83, 39, 0.32);
   --danger-strong-bg: #fbe2da;
   --scrim: rgba(58, 44, 26, 0.38);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -116,6 +125,14 @@ html[data-theme="night"] {
   --notice-line: rgba(213, 162, 74, 0.32);
   --hero-a: #221e18;
   --hero-b: #191511;
+  --gloss-a: #262119;
+  --gloss-b: #191511;
+  --gloss-top: rgba(255, 255, 255, 0.06);
+  --gloss-core: rgba(255, 255, 255, 0.05);
+  --gloss-warm: rgba(206, 150, 96, 0.16);
+  --gloss-sheen: rgba(255, 255, 255, 0.05);
+  --gloss-edge: rgba(255, 255, 255, 0.08);
+  --gloss-shadow: rgba(0, 0, 0, 0.5);
   --danger-strong-bg: rgba(224, 120, 95, 0.2);
   --scrim: rgba(0, 0, 0, 0.62);
 }
@@ -3305,4 +3322,270 @@ html[data-theme="night"] .tag-cached {
   font-size: 12.5px;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* ---------- 汇总页 · 受光总览卡 ---------- */
+
+.sum-hero {
+  position: relative;
+  display: block;
+  padding: 18px 16px 15px;
+  border-radius: 18px;
+  border: 1px solid var(--gloss-edge);
+  /* 顶边亮线 + 左上冷白高光 + 右上暖金光晕 + 暖白纸底 */
+  background: linear-gradient(to bottom, var(--gloss-top) 0%, rgba(255, 255, 255, 0) 100%)
+      top left / 100% 52px no-repeat,
+    radial-gradient(90% 120% at 6% -18%, var(--gloss-core) 0%, rgba(255, 255, 255, 0) 62%),
+    radial-gradient(56% 120% at 90% -16%, var(--gloss-warm) 0%, rgba(248, 203, 146, 0) 72%),
+    linear-gradient(158deg, var(--gloss-a) 0%, var(--gloss-b) 100%);
+  box-shadow: inset 0 1px 0 var(--gloss-top), 0 10px 26px -18px var(--gloss-shadow);
+  overflow: hidden;
+}
+
+/* 右侧一道斜向柔光：只提亮，不压暗内容 */
+.sum-hero::after {
+  content: "";
+  position: absolute;
+  top: -60%;
+  right: -10%;
+  width: 46%;
+  height: 220%;
+  transform: rotate(16deg);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    var(--gloss-sheen) 48%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  pointer-events: none;
+}
+
+.sum-hero-top,
+.sum-kpi,
+.sum-stack,
+.sum-legend {
+  position: relative;
+  z-index: 1;
+}
+
+.sum-hero-lead {
+  min-width: 0;
+}
+
+.sum-hero .summary-total {
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 46px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-top: 2px;
+}
+
+.sum-hero .summary-total small {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.sum-hero-sub {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.sum-hero .count-pill {
+  flex: none;
+  margin-bottom: 2px;
+}
+
+/* 四个指标横排，细竖线分隔 */
+.sum-kpi {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.sum-kpi-cell {
+  padding: 0 9px;
+  border-left: 1px solid var(--line);
+  min-width: 0;
+}
+
+.sum-kpi-cell:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.sum-kpi-cell span {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.sum-kpi-cell b {
+  display: block;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.sum-kpi-cell b em {
+  margin-left: 2px;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.sum-kpi-cell b.is-text {
+  font-size: 14px;
+  padding-top: 3px;
+}
+
+.sum-hero .sum-stack {
+  margin-top: 16px;
+}
+
+.sum-hero .sum-legend {
+  margin-top: 9px;
+}
+
+/* 继续阅读：右侧加个去处的提示 */
+.sum-continue-go {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0.01em;
+}
+
+.sum-continue {
+  border-color: var(--line);
+  box-shadow: var(--shadow-sm);
+}
+
+.sum-continue:active {
+  background: var(--bg-soft);
+}
+
+.sum-continue-cover {
+  box-shadow: 0 2px 6px var(--cover-shadow);
+}
+
+/* 书库体检 */
+.sum-check {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sum-check-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  text-align: left;
+  transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+}
+
+.sum-check-cell span {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.sum-check-cell b {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.sum-check-cell.ok {
+  background: transparent;
+  border-style: dashed;
+}
+
+.sum-check-cell.ok b {
+  font-size: 14px;
+  color: var(--ok-strong);
+}
+
+.sum-check-cell:active {
+  background: var(--bg-soft);
+  border-color: var(--line-strong);
+}
+
+/* 最近添加：带封面小图 */
+.sum-recent-cover {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 46px;
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(150deg, var(--cover-ph-a), var(--cover-ph-c));
+  color: var(--cover-ph-ink);
+  font-size: 13px;
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  box-shadow: 0 1px 4px var(--cover-shadow);
+}
+
+.sum-recent-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+html[data-theme="night"] .sum-recent-cover img {
+  filter: brightness(0.55) saturate(0.82);
+}
+
+/* 条形图统一成赭石渐变，比纯色更有层次 */
+.sum-row .bar i {
+  background: linear-gradient(90deg, var(--accent) 0%, #bd7a4b 100%);
+}
+
+.sum-cols {
+  box-shadow: var(--shadow-sm);
+}
+
+/* 体检筛选提示条 */
+.need-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 2px 0 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 12px;
+}
+
+.need-banner button {
+  flex: none;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  padding: 0;
 }
