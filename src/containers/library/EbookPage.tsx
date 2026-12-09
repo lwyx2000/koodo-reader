@@ -1,8 +1,9 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import PageShell from "./PageShell";
 import BookDialog from "./BookDialog";
 import BookDetail from "./BookDetail";
+import BatchImportDialog from "./BatchImportDialog";
 import FilterBar, { applyFilters } from "./FilterBar";
 import { useServerBooks, matches, coverLetter, progressText } from "./hooks";
 import {
@@ -21,7 +22,6 @@ import {
   bookCoverUrl,
   enrichAll,
   formatSize,
-  uploadEbook,
 } from "../../services/libraryApi";
 import { openServerBook } from "../../utils/file/serverBook";
 import { invalidateProgressCache } from "../../utils/reader/readerProgress";
@@ -44,9 +44,8 @@ export default function EbookPage() {
   const [editing, setEditing] = useState<ServerBook | null>(null);
   const [detail, setDetail] = useState<ServerBook | null>(null);
   const [adding, setAdding] = useState(false);
-  const [uploading, setUploading] = useState(0);
+  const [importOpen, setImportOpen] = useState(false);
   const [enriching, setEnriching] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const list = useMemo(() => {
     const filtered = applyFilters(
@@ -136,26 +135,6 @@ export default function EbookPage() {
     reload(true);
   };
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files || !files.length) return;
-    const arr = Array.from(files);
-    setUploading(arr.length);
-    let ok = 0;
-    for (const file of arr) {
-      try {
-        await uploadEbook(file);
-        ok += 1;
-      } catch (e) {
-        toast.error(`${file.name} 上传失败`);
-      } finally {
-        setUploading((n) => n - 1);
-      }
-    }
-    if (ok) toast.success(`已导入 ${ok} 本电子书`);
-    if (fileRef.current) fileRef.current.value = "";
-    reload(true);
-  };
-
   /** 批量补封面：EPUB 读内嵌，PDF/mobi 等按书名联网查，先把缺的补齐 */
   const handleEnrichAll = async () => {
     if (enriching) return;
@@ -227,10 +206,9 @@ export default function EbookPage() {
         <>
           <button
             className="sj-btn primary"
-            onClick={() => fileRef.current?.click()}
-            disabled={uploading > 0}
+            onClick={() => setImportOpen(true)}
           >
-            {uploading > 0 ? `上传中 ${uploading}` : "导入电子书"}
+            批量导入
           </button>
           <button
             className="sj-btn"
@@ -305,15 +283,6 @@ export default function EbookPage() {
         </>
       }
     >
-      <input
-        ref={fileRef}
-        type="file"
-        multiple
-        hidden
-        accept=".epub,.pdf,.mobi,.azw3,.azw,.txt,.fb2,.cbz,.cbr,.md,.docx,.html"
-        onChange={(e) => handleFiles(e.target.files)}
-      />
-
       {loading ? (
         <div className="sj-loading">
           <i className="sj-spinner" />
@@ -368,9 +337,9 @@ export default function EbookPage() {
             <button
               className="sj-btn primary"
               style={{ marginTop: 12 }}
-              onClick={() => fileRef.current?.click()}
+              onClick={() => setImportOpen(true)}
             >
-              导入电子书
+              批量导入电子书
             </button>
           )}
         </div>
@@ -590,6 +559,12 @@ export default function EbookPage() {
           onClose={() => setAutoGroups(null)}
         />
       ) : null}
+      {importOpen && (
+        <BatchImportDialog
+          onClose={() => setImportOpen(false)}
+          onDone={() => reload(true)}
+        />
+      )}
 
       {detail && (
         <BookDetail

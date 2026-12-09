@@ -14,8 +14,7 @@ function cnNumber(text) {
   return CN_DIGITS[text] ?? null
 }
 
-/** 从书名里猜册号：第3册 / 第三卷 / 「3：」这种前缀编号，猜不到返回 null */
-export function parseVolume(title) {
+/** 从书名里猜册号：第3册 / 第三卷 / 「3：」这种前缀编号，猜不到返回 null */export function parseVolume(title) {
   const s = String(title || '')
   let m = s.match(/第\s*([0-9]{1,3}|[一二三四五六七八九十]{1,3})\s*[册卷部集]/)
   if (m) return cnNumber(m[1])
@@ -133,4 +132,52 @@ export function detectSeries(books) {
   })
 
   return [...found.entries()].map(([name, items]) => ({ name, books: sortByVolume(items) }))
+}
+
+/** 书名的基名，和服务端 title_base 保持一致：「罗马人的故事13：…」→「罗马人的故事」 */
+export function titleBase(title) {
+  const t = String(title || '').trim()
+  return t.split(/[0-9０-９：:（(・·\-—\s/]/)[0].replace(/^[《》<>"'\s]+|[《》<>"'\s]+$/g, '')
+}
+
+/** 库里已有的系列名（去重） */
+export function seriesNamesOf(books) {
+  const set = new Set()
+  for (const b of books || []) {
+    if (b.deleted) continue
+    const name = String(b.series || '').trim()
+    if (name) set.add(name)
+  }
+  return [...set]
+}
+
+/**
+ * 新书该归到哪个已有系列：书名以系列名开头 / 基名相同 / 系列名（≥4 字）出现在书名里。
+ * 命中多个取最长（最具体）的那个；宁可漏归也不套错。
+ */
+export function matchSeries(title, books) {
+  const t = String(title || '').trim()
+  if (!t) return ''
+  const base = titleBase(t)
+  let best = ''
+  for (const name of seriesNamesOf(books)) {
+    if (name.length < 2) continue
+    const hit = t.startsWith(name) || base === name || (name.length >= 4 && t.includes(name))
+    if (hit && name.length > best.length) best = name
+  }
+  return best
+}
+
+/**
+ * 还没有这个系列，但库里已有 2 本以上同基名的散书 → 建议建系列。
+ * 只给建议，必须用户点了才写库。
+ */
+export function suggestSeries(title, books) {
+  const base = titleBase(title)
+  if (base.length < 2) return null
+  const sibs = (books || []).filter(
+    (b) => !b.deleted && !String(b.series || '').trim() && titleBase(b.title) === base
+  )
+  if (sibs.length < 2) return null
+  return { name: base, books: sibs }
 }

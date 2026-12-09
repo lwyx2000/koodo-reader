@@ -65,6 +65,30 @@ export const api = {
     if (!res.ok) throw new Error('上传失败 HTTP ' + res.status)
     return res.json()
   },
+  /** 带进度的上传：onProgress(0~1)，用于导入时的遮罩层进度条 */
+  uploadProgress: (filename, blob, onProgress) =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', getBase() + '/api/upload/' + encodeURIComponent(filename))
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total)
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText || '{}'))
+          } catch (e) {
+            resolve({})
+          }
+        } else {
+          reject(new Error('上传失败 HTTP ' + xhr.status))
+        }
+      }
+      xhr.onerror = () => reject(new Error('上传失败：网络中断'))
+      xhr.ontimeout = () => reject(new Error('上传超时'))
+      xhr.timeout = 10 * 60 * 1000
+      xhr.send(blob)
+    }),
   /** 入库前判重：命中返回 { book }，没有则 { book: null } */
   findBook: (params = {}) => {
     const qs = new URLSearchParams()

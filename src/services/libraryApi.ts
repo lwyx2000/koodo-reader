@@ -118,10 +118,19 @@ export function getStats() {
 }
 
 export function saveBook(book: Partial<ServerBook>) {
-  return request<{ applied: string[] }>("/books", {
+  return request<{ applied: string[]; books?: ServerBook[] }>("/books", {
     method: "POST",
     body: JSON.stringify(book),
   });
+}
+
+/** 入库前判重：命中返回已有那本，否则 book 为 null */
+export function findBook(params: { title?: string; filesize?: number; isbn?: string }) {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
+  });
+  return request<{ book: ServerBook | null }>(`/books/find?${qs.toString()}`);
 }
 
 export function deleteBook(id: string) {
@@ -231,7 +240,9 @@ export function getAppVersion() {
 
 export async function uploadEbook(file: File): Promise<ServerBook> {
   const safe = file.name.replace(/[^\w.\u4e00-\u9fa5-]/g, "_");
-  const filename = `${Date.now()}-${safe}`;
+  // 批量导入时同一毫秒内可能连着传几本，拼一段随机串避免文件名 / id 撞车
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const filename = `${stamp}-${safe}`;
   const res = await fetch(
     `${getApiBase()}/upload/${encodeURIComponent(filename)}`,
     { method: "POST", body: file }
@@ -239,7 +250,7 @@ export async function uploadEbook(file: File): Promise<ServerBook> {
   if (!res.ok) throw new Error(`上传失败 ${res.status}`);
   const title = file.name.replace(/\.[^.]+$/, "");
   const book: Partial<ServerBook> = {
-    id: `file-${Date.now()}`,
+    id: `file-${stamp}`,
     type: "ebook",
     title,
     filename,
@@ -250,8 +261,10 @@ export async function uploadEbook(file: File): Promise<ServerBook> {
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
-  await saveBook(book);
-  return book as ServerBook;
+  // 服务端建记录时可能按书名自动归入已有系列，用返回的记录覆盖本地这份
+  const saved = await saveBook(book);
+  const fromServer = saved?.books?.find((b) => b.id === book.id);
+  return (fromServer || book) as ServerBook;
 }
 
 export function absoluteUrl(pathOrUrl?: string | null) {

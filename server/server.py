@@ -190,6 +190,50 @@ def clean_series(value):
     return s[:60] or None
 
 
+def series_names():
+    """库里已有的系列名（去重），用来判断新书该归到哪个文件夹。"""
+    with DB_LOCK:
+        rows = db.execute(
+            "SELECT series FROM books WHERE deleted=0 AND series IS NOT NULL AND TRIM(series)<>'' "
+            "GROUP BY series"
+        ).fetchall()
+    return [r["series"] for r in rows if r["series"]]
+
+
+def title_base(title):
+    """书名基名：「罗马人的故事13：最后一章」→「罗马人的故事」，「可怕的科学·数学」→「可怕的科学」。"""
+    t = str(title or "").strip()
+    t = re.split(r"[0-9０-９：:（(・·\-—\s/]", t, 1)[0]
+    return t.strip("《》<>\"' ")
+
+
+def match_series(title, names=None):
+    """新书能不能直接归进已有系列。
+
+    判定从严（宁可漏归也不错归）：书名以系列名开头、或基名与系列名完全一致，
+    或系列名（≥4 字）完整出现在书名里。命中多个取最长（最具体的）那个。
+    """
+    title = str(title or "").strip()
+    if not title:
+        return None
+    if names is None:
+        names = series_names()
+    base = title_base(title)
+    best = None
+    for name in names:
+        name = str(name or "").strip()
+        if len(name) < 2:
+            continue
+        got = (
+            title.startswith(name)
+            or base == name
+            or (len(name) >= 4 and name in title)
+        )
+        if got and (best is None or len(name) > len(best)):
+            best = name
+    return best
+
+
 def active_books():
     with DB_LOCK:
         rows = db.execute("SELECT * FROM books WHERE deleted=0").fetchall()
@@ -244,6 +288,8 @@ def find_duplicate(isbn=None, filename=None, filesize=None, title=None,
 def apply_changes(changes):
     """把一批 upsert / delete 落到 books 表，返回成功应用的 id 列表。"""
     applied = []
+    # 新书入库时用来判断归属哪个系列；取一次快照，循环里不重复查
+    known_series = series_names()
     with DB_LOCK:
         for ch in changes:
             op = ch.get("op") or "upsert"
@@ -292,6 +338,15 @@ def apply_changes(changes):
                 cols = ",".join(fields.keys())
                 marks = ",".join("?" for _ in fields)
                 vals = list(fields.values())
+            # 新书没写系列时，按书名自动归入已有系列（扫进第 13 本不会掉队）。
+            # 只在新建时判断：已有记录被移出系列后，同步回来不会又被塞回去。
+            if not existing and not fields.get("series"):
+                auto = match_series(fields.get("title"), known_series)
+                if auto:
+                    fields["series"] = auto
+                    cols = ",".join(fields.keys())
+                    marks = ",".join("?" for _ in fields)
+                    vals = list(fields.values())
             if existing:
                 sets = ",".join(k + "=?" for k in fields)
                 db.execute("UPDATE books SET " + sets + " WHERE id=?", vals + [bid])
