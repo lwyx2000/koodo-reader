@@ -204,8 +204,10 @@
 }
 
 .sj-brand.mini {
-  left: 8px;
-  top: 60px;
+  left: 18px;
+  top: auto;
+  /* 折叠时菜单从顶部排下来，logo 挪到底部，避免和菜单项重叠 */
+  bottom: 26px;
   gap: 0;
 }
 

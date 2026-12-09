@@ -144,7 +144,12 @@ db.commit()
 # 老库补列：CREATE TABLE IF NOT EXISTS 不会给已有表加字段
 with DB_LOCK:
     _cols = {r["name"] for r in db.execute("PRAGMA table_info(books)").fetchall()}
-    for _name, _ddl in (("series", "series TEXT"),):
+    for _name, _ddl in (
+        ("series", "series TEXT"),
+        # 上次「补封面」尝试的时间与结果：试过没补到的书 7 天内不再重复联网
+        ("enrich_at", "enrich_at TEXT"),
+        ("enrich_hit", "enrich_hit INTEGER DEFAULT 0"),
+    ):
         if _name not in _cols:
             db.execute("ALTER TABLE books ADD COLUMN " + _ddl)
             db.commit()
@@ -1440,6 +1445,10 @@ def enrich_book(book_id, online=True, force=False):
             )
             if current_text and not placeholder_title and not force:
                 continue  # 已有内容，不覆盖
+            # 查到的和现有的一模一样就不写：否则「标题=文件名」的书每点一次
+            # 批量补封面都会重写同名标题，永远报「补全 N 本」
+            if str(value).strip() == current_text:
+                continue
             changes[key] = value
             updated[key] = value
         sources.append("EPUB 内嵌信息")
@@ -1470,6 +1479,8 @@ def enrich_book(book_id, online=True, force=False):
                     )
                     if current_text and not placeholder_title and not force:
                         continue
+                    if str(value).strip() == current_text:
+                        continue
                     changes[key] = value
                     updated[key] = value
                 # force 时网络封面优先；正常情况下只在还没有封面时写入
@@ -1484,7 +1495,15 @@ def enrich_book(book_id, online=True, force=False):
         else:
             sources.append("书名是占位符，无法按书名查询")
 
+    ts = now_iso()
+
     if not changes:
+        # 没补到东西也记一笔，下次批量补封面时先跳过它，不再反复联网
+        with DB_LOCK:
+            db.execute(
+                "UPDATE books SET enrich_at=?, enrich_hit=0 WHERE id=?", (ts, book_id)
+            )
+            db.commit()
         return {
             "id": book_id,
             "updated": {},
@@ -1493,8 +1512,9 @@ def enrich_book(book_id, online=True, force=False):
             "message": "；".join(sources) or "信息与现有记录一致，没有需要补的字段",
         }
 
-    ts = now_iso()
     changes["updated_at"] = ts
+    changes["enrich_at"] = ts
+    changes["enrich_hit"] = 1 if updated else 0
     with DB_LOCK:
         sets = ",".join(k + "=?" for k in changes)
         db.execute("UPDATE books SET " + sets + " WHERE id=?", list(changes.values()) + [book_id])
@@ -1544,10 +1564,27 @@ def enrich_many(mode="missing", limit=50):
             "SELECT * FROM books WHERE deleted=0 AND type='ebook' AND filename IS NOT NULL AND filename<>''"
         ).fetchall()
     books = [row_to_book(r) for r in rows]
+    skipped = 0
     if mode != "force":
         # 封面缺失的排前面，保证每轮优先补最需要的书
         books = [b for b in books if is_missing_meta(b)]
         books.sort(key=lambda b: 0 if not b.get("cover_url") else 1)
+        # 7 天内试过、且当场没补到任何字段的书，这轮先跳过：
+        # 否则每点一次「批量补封面」都对着同样几本查不到的书反复联网。
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(
+            timespec="milliseconds"
+        ).replace("+00:00", "Z")
+
+        def retryable(b):
+            tried_at = b.get("enrich_at") or ""
+            if int(b.get("enrich_hit") or 0) == 1:
+                return True
+            return not (tried_at and tried_at > cutoff)
+
+        fresh = [b for b in books if retryable(b)]
+        skipped = len(books) - len(fresh)
+        books = fresh
+    total_found = len(books) + skipped
 
     items = []
     updated = unchanged = failed = 0
@@ -1569,8 +1606,9 @@ def enrich_many(mode="missing", limit=50):
             unchanged += 1
     return {
         "scanned": min(len(books), limit),
-        "total": len(books),
+        "total": total_found,
         "remaining": max(0, len(books) - limit),
+        "skipped": skipped,
         "updated": updated,
         "unchanged": unchanged,
         "failed": failed,

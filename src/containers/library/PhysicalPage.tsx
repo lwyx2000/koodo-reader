@@ -159,9 +159,9 @@ export default function PhysicalPage() {
               setSelecting((v) => !v);
               setPicked([]);
             }}
-            title="多选几本书，一次归到同一个系列"
+            title="多选几本书，一起归到同一个系列文件夹"
           >
-            {selecting ? "退出整理" : "整理"}
+            {selecting ? "退出整理" : "归入系列"}
           </button>
           <button className="sj-btn ghost" onClick={() => reload()}>
             刷新

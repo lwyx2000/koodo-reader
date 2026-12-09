@@ -13,6 +13,11 @@ const ACCEPT =
 /** 拖拽进来的文件不走 accept 过滤，用它兜底 */
 const ALLOWED_EXT = new Set(ACCEPT.split(","));
 
+/** 只有从系统里拖文件才算，网页内的图片/文字/链接不算 */
+function hasFiles(e: React.DragEvent) {
+  return Array.from(e.dataTransfer?.types || []).includes("Files");
+}
+
 type Status =
   | "wait"
   | "checking"
@@ -223,13 +228,14 @@ export default function BatchImportDialog({
               onClick={() => inputRef.current?.click()}
               onDragOver={(e) => {
                 e.preventDefault();
-                setDrag(true);
+                // 只认「文件」拖拽：从网页里拖封面、拖选中的文字不该亮成上传区
+                if (hasFiles(e)) setDrag(true);
               }}
               onDragLeave={() => setDrag(false)}
               onDrop={(e) => {
                 e.preventDefault();
                 setDrag(false);
-                addFiles(e.dataTransfer.files);
+                if (hasFiles(e)) addFiles(e.dataTransfer.files);
               }}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">

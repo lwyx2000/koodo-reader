@@ -100,32 +100,32 @@ export default function StatsPage() {
         </div>
       ) : (
         <>
-          <div className="sj-hero">
-            <div>
-              <div className="sj-hero-label">藏书总览</div>
-              <div className="sj-hero-num">
+          <div className="sj-overview">
+            <div className="sj-overview-main">
+              <span className="sj-overview-label">藏书总览</span>
+              <div className="sj-overview-num">
                 {total}
                 <small>本</small>
               </div>
-              <div className="sj-hero-note">
-                电子书 {ebook} 本 · 实体书 {physical} 本
+              <div className="sj-overview-sub">
+                电子书 {ebook} · 实体书 {physical}
                 {seriesCount ? ` · ${seriesCount} 套系列含 ${seriesBooks} 本` : ""}
               </div>
             </div>
-            <div className="sj-hero-side">
-              <div>
+            <div className="sj-overview-stats">
+              <div className="sj-overview-stat is-hot">
                 <span>在读</span>
                 <strong>{stats?.inProgress ?? 0}</strong>
               </div>
-              <div>
+              <div className="sj-overview-stat">
                 <span>已读完</span>
                 <strong>{stats?.finished ?? 0}</strong>
               </div>
-              <div>
+              <div className="sj-overview-stat">
                 <span>近 7 天新增</span>
                 <strong>{stats?.recent7 ?? 0}</strong>
               </div>
-              <div>
+              <div className="sj-overview-stat">
                 <span>电子书体积</span>
                 <strong>{formatSize(stats?.ebookBytes)}</strong>
               </div>

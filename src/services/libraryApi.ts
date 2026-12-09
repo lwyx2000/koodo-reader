@@ -191,6 +191,8 @@ export interface EnrichAllResult {
   scanned: number;
   total: number;
   remaining: number;
+  /** 以前试过、这几天内没查到信息的书，本轮直接跳过 */
+  skipped?: number;
   updated: number;
   unchanged: number;
   failed: number;

@@ -303,9 +303,9 @@ export default function GuidePage() {
             <li>
               <span className="sj-kindle-n">3</span>
               <div>
-                <strong>手动整理</strong>
+                <strong>手动归组</strong>
                 <span>
-                  点「整理」进入多选，勾好几本后「归入系列」，可以选已有系列，也可以新建一个。详情里也能直接填系列名。
+                  点「归入系列」进入多选，勾好几本后确认，可以选已有系列，也可以新建一个。详情里也能直接填系列名。
                 </span>
               </div>
             </li>

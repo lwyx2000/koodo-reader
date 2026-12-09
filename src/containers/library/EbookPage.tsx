@@ -46,7 +46,6 @@ export default function EbookPage() {
   const [tag, setTag] = useState("");
   const [editing, setEditing] = useState<ServerBook | null>(null);
   const [detail, setDetail] = useState<ServerBook | null>(null);
-  const [adding, setAdding] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [enriching, setEnriching] = useState("");
 
@@ -155,11 +154,13 @@ export default function EbookPage() {
     try {
       let total = 0;
       let failed = 0;
+      let skipped = 0;
       let first = true;
       // 服务端一次最多处理 50 本，按 remaining 继续，直到处理完
       for (let round = 0; round < 20; round += 1) {
         const res = await enrichAll("missing", 50);
         if (first) {
+          skipped = res.skipped || 0;
           if (!res.total) {
             toast("没有需要补信息的书，封面已经很齐");
             return;
@@ -175,7 +176,13 @@ export default function EbookPage() {
       }
       if (total) {
         toast.success(
-          `已补全 ${total} 本${failed ? `（${failed} 本解析失败）` : ""}`
+          `已补全 ${total} 本${skipped ? `，另 ${skipped} 本暂时查不到` : ""}${
+            failed ? `（${failed} 本解析失败）` : ""
+          }`
+        );
+      } else if (skipped) {
+        toast(
+          `${skipped} 本之前试过没查到封面，7 天内不再重复查询；改过书名后可以在详情里单本再试`
         );
       } else {
         toast("文件里的信息与现有记录一致");
@@ -233,9 +240,6 @@ export default function EbookPage() {
           >
             {enriching || "批量补封面"}
           </button>
-          <button className="sj-btn" onClick={() => setAdding(true)}>
-            补录信息
-          </button>
           <button
             className="sj-btn"
             onClick={handleDetect}
@@ -249,9 +253,9 @@ export default function EbookPage() {
               setSelecting((v) => !v);
               setPicked([]);
             }}
-            title="多选几本书，一次归到同一个系列"
+            title="多选几本书，一起归到同一个系列文件夹"
           >
-            {selecting ? "退出整理" : "整理"}
+            {selecting ? "退出整理" : "归入系列"}
           </button>
           <button className="sj-btn ghost" onClick={() => reload()}>
             刷新
@@ -620,13 +624,6 @@ export default function EbookPage() {
           type="ebook"
           book={editing}
           onClose={() => setEditing(null)}
-          onSaved={() => reload(true)}
-        />
-      )}
-      {adding && (
-        <BookDialog
-          type="ebook"
-          onClose={() => setAdding(false)}
           onSaved={() => reload(true)}
         />
       )}
