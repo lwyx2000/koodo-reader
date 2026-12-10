@@ -289,7 +289,14 @@ const versionJson = {
   version: pkg.version,
   versionCode: pkg.androidVersionCode || 1,
   filename: APK_NAME,
-  notes: Array.isArray(pkg.androidReleaseNotes) ? pkg.androidReleaseNotes : [],
+  // 更新提示只展示「本版本」的说明，而不是把 androidReleaseNotes 里的全量历史
+  // 一股脑塞给用户。发新版时把本次条目写进 androidCurrentNotes，旧条目再归档到
+  // androidReleaseNotes；没写新字段时回退到全量，避免老版本构建出空提示。
+  notes: Array.isArray(pkg.androidCurrentNotes)
+    ? pkg.androidCurrentNotes
+    : Array.isArray(pkg.androidReleaseNotes)
+    ? pkg.androidReleaseNotes
+    : [],
   builtAt: new Date().toISOString(),
   size: statSync(outApk).size,
   sha256: sha256(outApk),

@@ -2,6 +2,11 @@
   "name": "shijuan-mobile",
   "version": "1.5.30",
   "androidVersionCode": 36,
+  "androidCurrentNotes": [
+    "系列里长按某本书可移出系列，回到书架散书列表",
+    "书架长按某本书可快速移入已有系列或新建系列",
+    "确认弹窗统一为纸墨风格，替换系统默认灰框，夜间模式同步适配"
+  ],
   "androidReleaseNotes": [
     "系列里长按某本书可移出系列，回到书架散书列表",
     "书架长按某本书可快速移入已有系列或新建系列",
