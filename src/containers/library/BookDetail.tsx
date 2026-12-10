@@ -9,7 +9,7 @@ import {
   formatSize,
   saveBook,
 } from "../../services/libraryApi";
-import { coverLetter, progressText } from "./hooks";
+import { coverLetter, progressText, isReadingBook } from "./hooks";
 
 interface Props {
   book: ServerBook;
@@ -42,7 +42,7 @@ export default function BookDetail({
   const [coverVersion, setCoverVersion] = useState(0);
 
   const isPhysical = book.type === "physical";
-  const reading = book.status === "在读";
+  const reading = isReadingBook(book);
 
   const cover = bookCoverUrl(book);
   const fields: { label: string; value?: string | number | null }[] = [

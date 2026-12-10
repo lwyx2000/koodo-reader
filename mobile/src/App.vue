@@ -7,6 +7,7 @@ import Me from './views/Me.vue'
 import ImportSheet from './components/ImportSheet.vue'
 import FilterRow from './components/FilterRow.vue'
 import BookDetail from './views/BookDetail.vue'
+import SearchPage from './views/SearchPage.vue'
 import { allBooks, pendingCounts, saveBook } from './db'
 import brandLogo from './assets/logo-shijuan.png'
 import { bootstrap, syncNow } from './sync'
@@ -15,7 +16,7 @@ import { checkUpdate, downloadAndInstall, ignoreVersion } from './updater'
 import { haptic } from './haptics'
 import { theme, toggleTheme } from './theme'
 import { queueProgress, flushProgress } from './progress'
-import { statusForProgress, effectiveStatus } from './bookState'
+import { effectiveStatus, statusForProgress } from './bookState'
 import { toastText, hideToast } from './ui/toast'
 
 // 阅读器按需加载，避免 epub/pdf 解析库拖慢启动
@@ -40,11 +41,17 @@ const lastSyncLocal = ref('')
 const serverTotal = ref(null)
 
 const searchOpen = ref(false)
+// 汇总 / 我的页的搜索：整页搜索，跨电子书和实体书
+const searchPageOpen = ref(false)
 const query = ref('')
 const searchInput = ref(null)
 const sortMode = ref('recent')
 const filterStatus = ref('')
 const filterTag = ref('')
+/** 汇总页「书库体检」带过来的待补项：cover / isbn / file / author */
+const filterNeed = ref('')
+const NEED_LABEL = { cover: '待补封面', isbn: '待补 ISBN', file: '缺电子文件', author: '待补作者' }
+const needLabel = computed(() => NEED_LABEL[filterNeed.value] || '')
 
 const scroller = ref(null)
 const navEl = ref(null)
@@ -105,10 +112,15 @@ const filteredBooks = computed(() => {
   if (filterTag.value) {
     list = list.filter((b) => (b.tags || []).some((t) => String(t).trim() === filterTag.value))
   }
+  if (filterNeed.value === 'cover') list = list.filter((b) => !b.cover_url)
+  else if (filterNeed.value === 'isbn') list = list.filter((b) => !String(b.isbn || '').trim())
+  else if (filterNeed.value === 'file') list = list.filter((b) => !String(b.filename || '').trim())
+  else if (filterNeed.value === 'author') list = list.filter((b) => !String(b.author || '').trim())
   const q = query.value.trim().toLowerCase()
   if (q) {
     list = list.filter((b) =>
-      [b.title, b.author, b.publisher, b.isbn, (b.tags || []).join(' ')]
+      // 文件名和年份也参与搜索：汇总页点「格式」「出版年代」要能筛出对应书目
+      [b.title, b.author, b.publisher, b.isbn, b.filename, b.year, (b.tags || []).join(' ')]
         .some((v) => String(v || '').toLowerCase().includes(q))
     )
   }
@@ -123,7 +135,9 @@ const tabBooks = computed(() =>
   isListTab.value ? activeBooks.value.filter((b) => b.type === active.value) : []
 )
 
-const filtering = computed(() => !!query.value.trim() || !!filterStatus.value || !!filterTag.value)
+const filtering = computed(
+  () => !!query.value.trim() || !!filterStatus.value || !!filterTag.value || !!filterNeed.value
+)
 
 const tabCount = computed(() => {
   if (active.value === 'summary') return activeBooks.value.length
@@ -134,6 +148,7 @@ const tabCount = computed(() => {
 const sectionEyebrow = computed(() => {
   if (active.value === 'summary') return '阅读数据'
   if (query.value.trim()) return '搜索结果'
+  if (filterNeed.value) return '书库体检'
   if (filterStatus.value || filterTag.value) return '筛选结果'
   return '我的书架'
 })
@@ -226,6 +241,13 @@ function dismissUpdate() {
 }
 
 function toggleSearch() {
+  // 书架页保留原来的页内筛选；汇总 / 我的页没有书格，改成打开全库搜索页
+  if (!isListTab.value) {
+    searchOpen.value = false
+    query.value = ''
+    searchPageOpen.value = true
+    return
+  }
   searchOpen.value = !searchOpen.value
   if (searchOpen.value) {
     nextTick(() => searchInput.value && searchInput.value.focus())
@@ -236,6 +258,31 @@ function toggleSearch() {
 
 function openBook(book) {
   selected.value = book
+}
+
+/** 切底栏：顺带收起书架页的页内搜索，免得上一个 Tab 的关键词带到下一个 Tab */
+function switchTab(key) {
+  active.value = key
+  filterStatus.value = ''
+  filterTag.value = ''
+  filterNeed.value = ''
+  searchOpen.value = false
+  query.value = ''
+}
+
+/**
+ * 汇总页点某一项统计：跳到对应的书架页并带上筛选条件。
+ * 没指定类型时去书多的那一类，避免跳过去是空列表。
+ */
+function jumpToFilter(payload = {}) {
+  const type = payload.type || (ebookCount.value >= physicalCount.value ? 'ebook' : 'physical')
+  active.value = type === 'ebook' ? 'ebook' : 'physical'
+  filterStatus.value = payload.status || ''
+  filterTag.value = payload.tag || ''
+  filterNeed.value = payload.need || ''
+  query.value = payload.query || ''
+  searchOpen.value = !!payload.query
+  if (scroller.value) scroller.value.scrollTop = 0
 }
 
 /* ---------- 阅读器 ---------- */
@@ -294,6 +341,12 @@ async function persistProgress() {
   }
   const statusTouched = !!plain.statusTouched
   delete plain.statusTouched
+  if (statusTouched) {
+    // 这次要整条书目 upsert：推进时间戳让改动同步得出去，
+    // 并去掉 series（本地可能是旧值，不能覆盖服务端归好的组）
+    plain.updated_at = new Date().toISOString()
+    delete plain.series
+  }
   // 只有自动补状态那一次需要把整条书目排进同步队列，平时只推进度，避免频繁 upsert
   await saveBook(plain, statusTouched)
   queueProgress({ bookId: plain.id, percentage: plain.progress, location: plain.progress_location })
@@ -326,6 +379,10 @@ function goBack() {
   if (searchOpen.value) {
     query.value = ''
     searchOpen.value = false
+    return true
+  }
+  if (searchPageOpen.value) {
+    searchPageOpen.value = false
     return true
   }
   if (active.value !== 'ebook') {
@@ -373,7 +430,7 @@ let edgeStart = null
 
 function onEdgeStart(e) {
   if (e.touches.length !== 1) return
-  if (!showImport.value && !selected.value && active.value === 'ebook' && !searchOpen.value) return
+  if (!showImport.value && !selected.value && !searchPageOpen.value && active.value === 'ebook' && !searchOpen.value) return
   const t = e.touches[0]
   if (t.clientX > 28) return
   edgeStart = { x: t.clientX, y: t.clientY }
@@ -560,7 +617,7 @@ onBeforeUnmount(() => {
               <option value="title">书名</option>
               <option value="author">作者</option>
             </select>
-            <span class="count-pill">{{ tabCount }} 本</span>
+            <span v-if="active !== 'summary'" class="count-pill">{{ tabCount }} 本</span>
           </div>
         </div>
 
@@ -573,6 +630,11 @@ onBeforeUnmount(() => {
           @update:tag="filterTag = $event"
         />
 
+        <div v-if="filterNeed" class="need-banner">
+          <span>只看「{{ needLabel }}」的书</span>
+          <button @click="filterNeed = ''">清除</button>
+        </div>
+
         <Ebooks
           v-if="active === 'ebook'"
           :books="filteredBooks"
@@ -581,6 +643,7 @@ onBeforeUnmount(() => {
           @open="openBook"
           @read="openReader"
           @import="openImport"
+          @changed="doSync(false)"
         />
         <PhysicalBooks
           v-else-if="active === 'physical'"
@@ -589,6 +652,7 @@ onBeforeUnmount(() => {
           :filtering="filtering"
           @open="openBook"
           @import="openImport"
+          @changed="doSync(false)"
         />
         <Summary
           v-else
@@ -596,6 +660,7 @@ onBeforeUnmount(() => {
           :server-total="serverTotal"
           :online="online"
           @open="openBook"
+          @filter="jumpToFilter"
         />
       </template>
     </main>
@@ -607,7 +672,7 @@ onBeforeUnmount(() => {
         :class="{ active: active === tab.key }"
         :aria-label="tab.label"
         :title="tab.label"
-        @click="active = tab.key; filterStatus = ''; filterTag = ''"
+        @click="switchTab(tab.key)"
       >
         <span class="ico-wrap">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -617,6 +682,13 @@ onBeforeUnmount(() => {
         <span>{{ tab.label }}</span>
       </button>
     </nav>
+
+    <SearchPage
+      v-if="searchPageOpen"
+      :books="activeBooks"
+      @close="searchPageOpen = false"
+      @open="openBook"
+    />
 
     <ImportSheet
       v-if="showImport"
@@ -631,7 +703,8 @@ onBeforeUnmount(() => {
       :book="selected"
       @close="selected = null; reload(); doSync(false)"
       @read="selected = null; openReader($event)"
-      @updated="reload()"
+      @updated="reload(); refresh()"
+      @saved="reload(); refresh()"
     />
 
     <Reader v-if="readerBook" :book="readerBook" @close="closeReader" @progress="onReaderProgress" />

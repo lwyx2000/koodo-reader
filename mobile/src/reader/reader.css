@@ -29,12 +29,34 @@
 
 .reader[data-rd-theme="night"] {
   --rd-bg: #14120f;
-  --rd-ink: #d9d0c1;
-  --rd-dim: #8d8475;
+  --rd-ink: #c9bfb0;
+  --rd-dim: #8a8173;
   --rd-line: rgba(255, 255, 255, 0.12);
   --rd-chrome: rgba(20, 18, 15, 0.94);
   --rd-accent: #d99a63;
   --rd-panel: #1d1a16;
+}
+
+/* 夜间亮度三档：背景和文字一起变，之前只压文字导致「字淡了、底还是亮的」。
+   标准=暗棕，柔和=近纯黑，极暗=纯黑；文字保持足够亮度，不靠压字来装暗。 */
+.reader[data-rd-theme="night"][data-night-level="soft"] {
+  --rd-bg: #080706;
+  --rd-ink: #b5aa9c;
+  --rd-dim: #766d61;
+  --rd-line: rgba(255, 255, 255, 0.08);
+  --rd-chrome: rgba(8, 7, 6, 0.94);
+  --rd-accent: #c68a55;
+  --rd-panel: #12100d;
+}
+
+.reader[data-rd-theme="night"][data-night-level="deep"] {
+  --rd-bg: #000000;
+  --rd-ink: #9d9385;
+  --rd-dim: #635b51;
+  --rd-line: rgba(255, 255, 255, 0.06);
+  --rd-chrome: rgba(0, 0, 0, 0.95);
+  --rd-accent: #b8804c;
+  --rd-panel: #0a0908;
 }
 
 .rd-top {
@@ -138,6 +160,50 @@
   opacity: 1;
 }
 
+/* 选词菜单：四个动作贴在选中文字上方。
+   坐标来自 iframe / 正文的 getBoundingClientRect（视口坐标），所以这里必须用
+   fixed；用 absolute 会被 .rd-top 的高度整体下移 50 多像素，菜单跑到下一行去。 */
+.rd-selection-menu {
+  position: fixed;
+  z-index: 8;
+  display: flex;
+  gap: 2px;
+  padding: 5px;
+  transform: translate(-50%, -100%);
+  background: var(--rd-panel);
+  border: 1px solid var(--rd-line);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
+  white-space: nowrap;
+}
+
+.rd-selection-menu button {
+  border: 0;
+  background: transparent;
+  color: var(--rd-ink);
+  font-size: 12.5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.rd-selection-menu button:active {
+  background: color-mix(in srgb, var(--rd-accent) 16%, transparent);
+  color: var(--rd-accent);
+}
+
+.rd-sel-arrow {
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  transform: translateX(-50%) rotate(45deg);
+  background: var(--rd-panel);
+  border-right: 1px solid var(--rd-line);
+  border-bottom: 1px solid var(--rd-line);
+}
+
 .epub-host,
 .pdf-scroll,
 .text-scroll,
@@ -181,8 +247,16 @@
 
 /* 夜间看 PDF：纸面本身是白的，整页压暗一点，避免暗房里一屏白光 */
 .reader[data-rd-theme="night"] .pdf-page {
-  filter: brightness(0.82) contrast(1.02);
+  filter: brightness(0.68) contrast(1.02);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+
+.reader[data-rd-theme="night"][data-night-level="soft"] .pdf-page {
+  filter: brightness(0.56) contrast(1.02);
+}
+
+.reader[data-rd-theme="night"][data-night-level="deep"] .pdf-page {
+  filter: brightness(0.44) contrast(1.02);
 }
 
 .text-page {
@@ -280,6 +354,19 @@
   max-width: 860px;
   margin: 0 auto 6px;
   background: #111;
+}
+
+/* 夜间看漫画：扫描页大多是白纸，压暗一档避免暗房里刺眼 */
+.reader[data-rd-theme="night"] .cbz-page {
+  filter: brightness(0.72) saturate(0.9);
+}
+
+.reader[data-rd-theme="night"][data-night-level="soft"] .cbz-page {
+  filter: brightness(0.6) saturate(0.86);
+}
+
+.reader[data-rd-theme="night"][data-night-level="deep"] .cbz-page {
+  filter: brightness(0.46) saturate(0.82);
 }
 
 .rd-loading,
@@ -685,6 +772,12 @@
 .rd-theme.on {
   border-color: var(--rd-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--rd-accent) 28%, transparent);
+}
+
+/* 夜间亮度档位按钮跟面板同色，别再复制三块纸色 */
+.rd-theme.rd-level {
+  background: var(--rd-panel);
+  color: var(--rd-ink);
 }
 
 .rd-hint {

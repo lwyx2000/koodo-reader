@@ -38,6 +38,69 @@ function log(msg) {
   process.stdout.write(`[apk] ${msg}\n`);
 }
 
+// 装到已装旧版的手机上升级，Android 只认证书：换了钥匙就提示「签名不一致」，
+// 而且没法覆盖安装。项目一直用的是同一张 Android 调试证书，构建完直接校验指纹，
+// 变了就中止，免得再发出一份装不上的包。
+const EXPECTED_CERT_SHA1 = (
+  process.env.EXPECTED_CERT_SHA1 || "2F3B74865D8E98A6ABD5E6228CDCBE637C5F97A8"
+)
+  .replace(/[^0-9a-f]/gi, "")
+  .toUpperCase();
+
+function findApksigner() {
+  const explicit = process.env.APKSIGNER;
+  if (explicit && existsSync(explicit)) return explicit;
+  const roots = [
+    process.env.ANDROID_HOME,
+    process.env.ANDROID_SDK_ROOT,
+    "D:/android-sdk",
+    join(process.env.LOCALAPPDATA || "", "Android", "Sdk"),
+    join(process.env.USERPROFILE || process.env.HOME || "", "Android", "Sdk"),
+  ].filter(Boolean);
+  for (const root of roots) {
+    const bt = join(root, "build-tools");
+    if (!existsSync(bt)) continue;
+    const versions = readdirSync(bt).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true })
+    );
+    for (const v of versions.reverse()) {
+      const exe = join(bt, v, isWin ? "apksigner.bat" : "apksigner");
+      if (existsSync(exe)) return exe;
+    }
+  }
+  return null;
+}
+
+function verifyApkSignature(file) {
+  const signer = findApksigner();
+  if (!signer) {
+    log("注意：没找到 apksigner，跳过签名校验（设置 ANDROID_HOME 后可自动校验）");
+    return;
+  }
+  let out = "";
+  try {
+    out = execFileSync(signer, ["verify", "--print-certs", file], {
+      encoding: "utf8",
+      shell: isWin,
+    });
+  } catch (e) {
+    throw new Error(
+      `APK 签名校验未通过：${String(e.stdout || e.message).split("\n")[0]}`
+    );
+  }
+  const m = out.match(/SHA-1 digest:\s*([0-9a-fA-F]+)/);
+  const actual = m ? m[1].replace(/[^0-9a-f]/gi, "").toUpperCase() : "";
+  if (!actual) throw new Error("APK 签名校验未通过：读不到证书指纹");
+  if (actual !== EXPECTED_CERT_SHA1) {
+    throw new Error(
+      `APK 签名指纹变成了 ${actual}（期望 ${EXPECTED_CERT_SHA1}）。\n` +
+        "这份包装到已装旧版的手机上升级会提示「签名不一致」，\n" +
+        "请确认打包用的是项目一直使用的那把 keystore（或设置 BOOKLIB_KEYSTORE 指向它）。"
+    );
+  }
+  log(`签名校验通过（SHA-1 ${actual.slice(0, 8)}…）`);
+}
+
 // Gradle needs JDK 17+; Android Studio / AGP refuse to run on 8.
 function javaBinary(dir) {
   return join(dir, "bin", isWin ? "java.exe" : "java");
@@ -220,6 +283,7 @@ const outDir = join(repoRoot, "apk");
 mkdirSync(outDir, { recursive: true });
 const outApk = join(outDir, APK_NAME);
 copyFileSync(built, outApk);
+verifyApkSignature(outApk);
 
 const versionJson = {
   version: pkg.version,

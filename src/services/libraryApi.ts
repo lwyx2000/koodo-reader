@@ -19,6 +19,10 @@ export interface ServerBook {
   status?: string | null;
   tags?: string[];
   note?: string | null;
+  /** 系列 / 丛书名：同一套书的系列名相同，书架上折叠成一个文件夹 */
+  series?: string | null;
+  /** 上传标记：显式声明这次改了系列，服务端才允许覆盖 series 字段 */
+  seriesTouched?: boolean;
   created_at?: string;
   updated_at?: string;
   deleted?: boolean;
@@ -47,6 +51,17 @@ export interface LibraryStats {
   inProgress?: number;
   finished?: number;
   generatedAt?: string;
+  /** 系列（套装书）总数与覆盖册数 */
+  seriesCount?: number;
+  seriesBooks?: number;
+  topSeries?: { name: string; count: number }[];
+  /** 书库体检：缺封面 / 缺 ISBN / 电子书缺文件 / 缺作者 */
+  needs?: { cover: number; isbn: number; file: number; author: number };
+  /** 在读（有进度未读完），按最近阅读排序 */
+  readingList?: ServerBook[];
+  /** 最近入库的 8 本 */
+  recentBooks?: ServerBook[];
+  lastAddedAt?: string | null;
 }
 
 function guessDefaultBase() {
@@ -116,10 +131,19 @@ export function getStats() {
 }
 
 export function saveBook(book: Partial<ServerBook>) {
-  return request<{ applied: string[] }>("/books", {
+  return request<{ applied: string[]; books?: ServerBook[] }>("/books", {
     method: "POST",
     body: JSON.stringify(book),
   });
+}
+
+/** 入库前判重：命中返回已有那本，否则 book 为 null */
+export function findBook(params: { title?: string; filesize?: number; isbn?: string }) {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
+  });
+  return request<{ book: ServerBook | null }>(`/books/find?${qs.toString()}`);
 }
 
 export function deleteBook(id: string) {
@@ -149,6 +173,19 @@ export function purgeBooks(ids: string[]) {
   });
 }
 
+/** 把多本书归到同一个系列；series 传空字符串表示移出系列 */
+export function assignSeries(ids: string[], series: string) {
+  return request<{ ok: boolean; series: string | null; updated: number }>(
+    "/books/batch/series",
+    { method: "POST", body: JSON.stringify({ ids, series }) }
+  );
+}
+
+/** 书库里已有的系列名，用于输入时给建议 */
+export function listSeriesNames() {
+  return request<{ series: Array<{ name: string; count: number }> }>("/series");
+}
+
 export function lookupIsbn(isbn: string) {
   return request<Partial<ServerBook> & { error?: string }>(
     `/isbn/${encodeURIComponent(isbn)}`
@@ -165,17 +202,21 @@ export interface EnrichResult {
   message?: string;
 }
 
-/** 用电子书文件自带的元数据与封面补全书目（服务端解析 EPUB） */
-export function enrichBook(id: string) {
+/** 同步封面与书目信息：EPUB 读内嵌，其它格式按书名联网查；force 重新查 */
+export function enrichBook(id: string, force = false) {
   return request<EnrichResult>(`/books/${encodeURIComponent(id)}/enrich`, {
     method: "POST",
+    body: JSON.stringify({ force }),
   });
 }
 
 export interface EnrichAllResult {
   scanned: number;
+  /** 本轮待处理的书，不含 skipped（进度分母用这个） */
   total: number;
   remaining: number;
+  /** 以前试过、这几天内没查到信息的书，本轮直接跳过 */
+  skipped?: number;
   updated: number;
   unchanged: number;
   failed: number;
@@ -236,7 +277,9 @@ export function getAppVersion() {
 
 export async function uploadEbook(file: File): Promise<ServerBook> {
   const safe = file.name.replace(/[^\w.\u4e00-\u9fa5-]/g, "_");
-  const filename = `${Date.now()}-${safe}`;
+  // 批量导入时同一毫秒内可能连着传几本，拼一段随机串避免文件名 / id 撞车
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const filename = `${stamp}-${safe}`;
   const res = await fetch(
     `${getApiBase()}/upload/${encodeURIComponent(filename)}`,
     { method: "POST", body: file }
@@ -244,7 +287,7 @@ export async function uploadEbook(file: File): Promise<ServerBook> {
   if (!res.ok) throw new Error(`上传失败 ${res.status}`);
   const title = file.name.replace(/\.[^.]+$/, "");
   const book: Partial<ServerBook> = {
-    id: `file-${Date.now()}`,
+    id: `file-${stamp}`,
     type: "ebook",
     title,
     filename,
@@ -255,8 +298,10 @@ export async function uploadEbook(file: File): Promise<ServerBook> {
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
-  await saveBook(book);
-  return book as ServerBook;
+  // 服务端建记录时可能按书名自动归入已有系列，用返回的记录覆盖本地这份
+  const saved = await saveBook(book);
+  const fromServer = saved?.books?.find((b) => b.id === book.id);
+  return (fromServer || book) as ServerBook;
 }
 
 export function absoluteUrl(pathOrUrl?: string | null) {

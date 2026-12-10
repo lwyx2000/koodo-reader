@@ -27,12 +27,7 @@ let gen = 0
 let scrollTimer = 0
 let layoutWidth = 0
 
-const THEME = {
-  paper: { bg: '#f4efe4', shadow: 'rgba(0,0,0,.08)' },
-  sepia: { bg: '#efe2c9', shadow: 'rgba(0,0,0,.08)' },
-  night: { bg: '#14120f', shadow: 'rgba(0,0,0,.5)' }
-}
-
+// 纸面底色统一走阅读器的 CSS 变量（--rd-bg），夜间三档才能和正文完全一致
 function pad() {
   return Math.max(8, Math.min(props.settings.margin, 40))
 }
@@ -305,7 +300,7 @@ defineExpose({
   <div
     ref="scroller"
     class="pdf-scroll"
-    :style="{ background: (THEME[settings.theme] || THEME.paper).bg }"
+    :style="{ background: 'var(--rd-bg)' }"
     @click="onTap"
     @touchstart.passive="onSwipeStart"
     @touchend="onSwipeEnd"

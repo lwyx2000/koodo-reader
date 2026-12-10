@@ -35,6 +35,7 @@ export function statusForProgress(status, pct) {
   const manual = String(status || '').trim()
   const n = Number(pct || 0)
   if (n >= 99.5) return manual && manual !== '在读' && manual !== '想读' ? manual : '已读'
-  if (n >= 1) return manual && manual !== '想读' && manual !== '已读' ? manual : '在读'
+  // 和 effectiveStatus 一样：只要读出了进度就算在读，不再卡在 1%
+  if (n > 0) return manual && manual !== '想读' && manual !== '已读' ? manual : '在读'
   return manual
 }

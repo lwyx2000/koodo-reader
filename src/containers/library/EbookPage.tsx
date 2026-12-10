@@ -1,16 +1,35 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
+import { useHistory, useLocation } from "react-router-dom";
 import toast from "react-hot-toast";
 import PageShell from "./PageShell";
 import BookDialog from "./BookDialog";
 import BookDetail from "./BookDetail";
+import BatchImportDialog from "./BatchImportDialog";
 import FilterBar, { applyFilters } from "./FilterBar";
-import { useServerBooks, matches, coverLetter, progressText } from "./hooks";
+import {
+  useServerBooks,
+  matches,
+  coverLetter,
+  progressText,
+  effectiveStatus,
+  isReadingBook,
+} from "./hooks";
+import {
+  AutoSeriesDialog,
+  SeriesDialog,
+  SeriesFolderCard,
+  buildSeries,
+  detectSeries,
+  missingVolumes,
+  sortByVolume,
+} from "./series";
+import type { SeriesGroup } from "./series";
 import type { ServerBook } from "../../services/libraryApi";
 import {
+  assignSeries,
   bookCoverUrl,
   enrichAll,
   formatSize,
-  uploadEbook,
 } from "../../services/libraryApi";
 import { openServerBook } from "../../utils/file/serverBook";
 import { invalidateProgressCache } from "../../utils/reader/readerProgress";
@@ -26,23 +45,33 @@ const SORTS: { key: SortKey; label: string }[] = [
 
 export default function EbookPage() {
   const { books, loading, error, reload } = useServerBooks("ebook");
+  const location = useLocation();
+  const history = useHistory();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("recent");
   const [status, setStatus] = useState("");
   const [tag, setTag] = useState("");
   const [editing, setEditing] = useState<ServerBook | null>(null);
   const [detail, setDetail] = useState<ServerBook | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [uploading, setUploading] = useState(0);
+  const [importOpen, setImportOpen] = useState(false);
   const [enriching, setEnriching] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
+
+  // 汇总页「书库体检」跳过来时带 ?need=cover|isbn|file|author
+  const need = new URLSearchParams(location.search).get("need") || "";
+  const NEED_LABEL: Record<string, string> = {
+    cover: "封面",
+    isbn: "ISBN",
+    file: "文件",
+    author: "作者",
+  };
 
   const list = useMemo(() => {
-    const filtered = applyFilters(
-      books.filter((b) => matches(b, query)),
-      status,
-      tag
-    );
+    let base = books.filter((b) => matches(b, query));
+    if (need === "cover") base = base.filter((b) => !b.cover_url);
+    if (need === "isbn") base = base.filter((b) => !b.isbn);
+    if (need === "file") base = base.filter((b) => !b.filename);
+    if (need === "author") base = base.filter((b) => !(b.author || "").trim());
+    const filtered = applyFilters(base, status, tag);
     const sorted = [...filtered];
     if (sort === "title") {
       sorted.sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN"));
@@ -54,43 +83,93 @@ export default function EbookPage() {
       sorted.sort((a, b) => (b.filesize || 0) - (a.filesize || 0));
     }
     return sorted;
-  }, [books, query, sort, status, tag]);
+  }, [books, query, sort, status, tag, need]);
 
-  const filtering = !!query || !!status || !!tag;
+  const filtering = !!query || !!status || !!tag || !!need;
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files || !files.length) return;
-    const arr = Array.from(files);
-    setUploading(arr.length);
-    let ok = 0;
-    for (const file of arr) {
+  // ---------- 系列（套装书折叠） ----------
+  const [activeSeries, setActiveSeries] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [seriesDialog, setSeriesDialog] = useState<{ ids: string[]; initial: string } | null>(null);
+  const [autoGroups, setAutoGroups] = useState<SeriesGroup[] | null>(null);
+
+  const seriesNames = useMemo(() => {
+    const set = new Set<string>();
+    books.forEach((b) => {
+      const s = (b.series || "").trim();
+      if (s) set.add(s);
+    });
+    return [...set].sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+  }, [books]);
+
+  const grouped = useMemo(() => buildSeries(list), [list]);
+  const active = activeSeries ? grouped.groups.find((g) => g.name === activeSeries) : undefined;
+
+  const togglePick = (id: string) =>
+    setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const toggleGroup = (group: SeriesGroup) => {
+    const ids = group.books.map((b) => b.id);
+    const allIn = ids.every((id) => picked.includes(id));
+    setPicked((prev) => (allIn ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])]));
+  };
+
+  const runAssign = async (ids: string[], name: string) => {
+    if (!ids.length) return;
+    try {
+      await assignSeries(ids, name);
+      toast.success(name ? `已归入「${name}」` : "已移出系列");
+      setSeriesDialog(null);
+      setPicked([]);
+      setSelecting(false);
+      if (!name) setActiveSeries("");
+      reload(true);
+    } catch (e) {
+      toast.error("操作失败，请稍后重试");
+    }
+  };
+
+  const handleDetect = () => {
+    const groups = detectSeries(books).filter((g) => !seriesNames.includes(g.name));
+    if (!groups.length) {
+      toast("没发现明显的套装，可以先用「整理」勾选几本手动归组");
+      return;
+    }
+    setAutoGroups(groups);
+  };
+
+  const confirmAuto = async (groups: SeriesGroup[]) => {
+    setAutoGroups(null);
+    let total = 0;
+    for (const g of groups) {
       try {
-        await uploadEbook(file);
-        ok += 1;
+        await assignSeries(g.books.map((b) => b.id), g.name);
+        total += g.books.length;
       } catch (e) {
-        toast.error(`${file.name} 上传失败`);
-      } finally {
-        setUploading((n) => n - 1);
+        // 单组失败不影响其它组
       }
     }
-    if (ok) toast.success(`已导入 ${ok} 本电子书`);
-    if (fileRef.current) fileRef.current.value = "";
+    toast.success(total ? `已归组 ${total} 本` : "没有变化");
     reload(true);
   };
 
-  /** 批量从 EPUB 里取封面与元数据，先把缺的补齐 */
+  /** 批量补封面：EPUB 读内嵌，PDF/mobi 等按书名联网查，先把缺的补齐 */
   const handleEnrichAll = async () => {
     if (enriching) return;
     setEnriching("准备中…");
     try {
       let total = 0;
       let failed = 0;
+      let skipped = 0;
       let first = true;
       // 服务端一次最多处理 50 本，按 remaining 继续，直到处理完
       for (let round = 0; round < 20; round += 1) {
         const res = await enrichAll("missing", 50);
         if (first) {
-          if (!res.total) {
+          skipped = res.skipped || 0;
+          // total 已不含被跳过的书：只有两者都是 0 才是真的没书要补
+          if (!res.total && !skipped) {
             toast("没有需要补信息的书，封面已经很齐");
             return;
           }
@@ -98,14 +177,22 @@ export default function EbookPage() {
         }
         total += res.updated;
         failed += res.failed;
-        setEnriching(
-          `同步中 ${Math.min(res.scanned, res.total)}/${res.total}…`
-        );
+        if (res.total) {
+          setEnriching(
+            `同步中 ${Math.min(res.scanned, res.total)}/${res.total}…`
+          );
+        }
         if (!res.remaining) break;
       }
       if (total) {
         toast.success(
-          `已补全 ${total} 本${failed ? `（${failed} 本解析失败）` : ""}`
+          `已补全 ${total} 本${skipped ? `，另 ${skipped} 本暂时查不到` : ""}${
+            failed ? `（${failed} 本解析失败）` : ""
+          }`
+        );
+      } else if (skipped) {
+        toast(
+          `${skipped} 本之前试过没查到封面，7 天内不再重复查询；改过书名后可以在详情里单本再试`
         );
       } else {
         toast("文件里的信息与现有记录一致");
@@ -132,7 +219,7 @@ export default function EbookPage() {
     }
   };
 
-  const readingCount = books.filter((b) => b.status === "在读").length;
+  const readingCount = books.filter(isReadingBook).length;
 
   return (
     <PageShell
@@ -142,6 +229,8 @@ export default function EbookPage() {
           <i className={error ? "sj-dot off" : "sj-dot on"} />
           {error
             ? "书库未连接"
+            : need
+            ? `待补${NEED_LABEL[need] || "资料"} ${list.length} 本`
             : `共 ${books.length} 本 · 正在读 ${readingCount}`}
         </>
       }
@@ -149,21 +238,34 @@ export default function EbookPage() {
         <>
           <button
             className="sj-btn primary"
-            onClick={() => fileRef.current?.click()}
-            disabled={uploading > 0}
+            onClick={() => setImportOpen(true)}
           >
-            {uploading > 0 ? `上传中 ${uploading}` : "导入电子书"}
+            批量导入
           </button>
           <button
             className="sj-btn"
             onClick={handleEnrichAll}
             disabled={!!enriching}
-            title="从 EPUB 文件里批量补书名、作者、出版社与封面，已有信息不动"
+            title="批量补书名、作者、出版社与封面：EPUB 从文件里取，PDF/mobi 等按书名联网查，已有信息不动"
           >
             {enriching || "批量补封面"}
           </button>
-          <button className="sj-btn" onClick={() => setAdding(true)}>
-            补录信息
+          <button
+            className="sj-btn"
+            onClick={handleDetect}
+            title="按书名和作者找同一套的书，给出建议，勾选确认后才归组"
+          >
+            自动识别套装
+          </button>
+          <button
+            className={selecting ? "sj-btn primary" : "sj-btn"}
+            onClick={() => {
+              setSelecting((v) => !v);
+              setPicked([]);
+            }}
+            title="多选几本书，一起归到同一个系列文件夹"
+          >
+            {selecting ? "退出整理" : "归入系列"}
           </button>
           <button className="sj-btn ghost" onClick={() => reload()}>
             刷新
@@ -204,21 +306,22 @@ export default function EbookPage() {
               </option>
             ))}
           </select>
-          <span className="sj-badge grey">
-            {filtering ? `筛选出 ${list.length} 本` : `${books.length} 本电子书`}
-          </span>
+          {need ? (
+            <span
+              className="sj-badge need"
+              title="点击清除这项筛选"
+              onClick={() => history.replace("/manager/ebooks")}
+            >
+              待补{NEED_LABEL[need] || ""} · {list.length} 本 ×
+            </span>
+          ) : (
+            <span className="sj-badge grey">
+              {filtering ? `筛选出 ${list.length} 本` : `${books.length} 本电子书`}
+            </span>
+          )}
         </>
       }
     >
-      <input
-        ref={fileRef}
-        type="file"
-        multiple
-        hidden
-        accept=".epub,.pdf,.mobi,.azw3,.azw,.txt,.fb2,.cbz,.cbr,.md,.docx,.html"
-        onChange={(e) => handleFiles(e.target.files)}
-      />
-
       {loading ? (
         <div className="sj-loading">
           <i className="sj-spinner" />
@@ -263,9 +366,17 @@ export default function EbookPage() {
               <path d="M19 18v3H6.5A2.5 2.5 0 0 1 4 18.5" stroke="currentColor" strokeWidth="1.6" />
             </svg>
           </div>
-          <h3>{filtering ? "没有匹配的电子书" : "书架上还没有电子书"}</h3>
+          <h3>
+            {need
+              ? "这一类都补全了"
+              : filtering
+              ? "没有匹配的电子书"
+              : "书架上还没有电子书"}
+          </h3>
           <p>
-            {filtering
+            {need
+              ? `没有缺${NEED_LABEL[need] || "资料"}的电子书，回汇总页看看别的。`
+              : filtering
               ? "换个关键词，或清空状态 / 标签筛选试试。"
               : "导入 EPUB、PDF、MOBI 等文件，文件会存到服务器，App 与电脑看到的是同一份书库。"}
           </p>
@@ -273,22 +384,124 @@ export default function EbookPage() {
             <button
               className="sj-btn primary"
               style={{ marginTop: 12 }}
-              onClick={() => fileRef.current?.click()}
+              onClick={() => setImportOpen(true)}
             >
-              导入电子书
+              批量导入电子书
             </button>
           )}
         </div>
       ) : (
-        <div className="sj-grid">
-          {list.map((book) => (
+        <div className="sj-shelf">
+          {!filtering && !active ? (
+            <div className="sj-grid">
+              {grouped.groups.map((g) => (
+                <SeriesFolderCard
+                  key={"series:" + g.name}
+                  group={g}
+                  selectable={selecting}
+                  selected={g.books.every((b) => picked.includes(b.id))}
+                  onClick={() => (selecting ? toggleGroup(g) : setActiveSeries(g.name))}
+                />
+              ))}
+            </div>
+          ) : null}
+
+          {active && !filtering ? (
+            <div className="sj-series-head">
+              <button className="sj-back" onClick={() => setActiveSeries("")}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="m15 18-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                全部电子书
+              </button>
+              <div className="sj-series-title">
+                <h3>{active.name}</h3>
+                <span>
+                  {active.books.length} 本
+                  {missingVolumes(active) ? " · " + missingVolumes(active) : ""}
+                </span>
+              </div>
+              <div className="sj-series-ops">
+                <button
+                  className="sj-btn"
+                  onClick={() =>
+                    setSeriesDialog({
+                      ids: active.books.map((b) => b.id),
+                      initial: active.name,
+                    })
+                  }
+                >
+                  重命名
+                </button>
+                <button
+                  className="sj-btn ghost"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `把「${active.name}」这 ${active.books.length} 本移出系列？书本身不会被删。`
+                      )
+                    ) {
+                      runAssign(active.books.map((b) => b.id), "");
+                    }
+                  }}
+                >
+                  移出系列
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {selecting ? (
+            <div className="sj-pickbar">
+              <span>已选 {picked.length} 本</span>
+              <button
+                className="sj-btn primary"
+                disabled={!picked.length}
+                onClick={() => setSeriesDialog({ ids: picked, initial: "" })}
+              >
+                归入系列
+              </button>
+              <button
+                className="sj-btn"
+                disabled={!picked.length}
+                onClick={() => runAssign(picked, "")}
+              >
+                移出系列
+              </button>
+              <button
+                className="sj-btn ghost"
+                onClick={() => {
+                  setPicked([]);
+                  setSelecting(false);
+                }}
+              >
+                取消
+              </button>
+            </div>
+          ) : null}
+
+          <div className="sj-grid">
+          {(filtering ? list : active ? active.books : grouped.loose).map((book) => (
             <div
               key={book.id}
-              className="sj-card"
-              onClick={() => setDetail(book)}
-              onDoubleClick={() => handleRead(book)}
+              className={
+                "sj-card" +
+                (picked.includes(book.id) ? " is-selected" : "") +
+                (selecting ? " is-selectable" : "")
+              }
+              onClick={() => (selecting ? togglePick(book.id) : setDetail(book))}
+              onDoubleClick={() => (selecting ? null : handleRead(book))}
             >
-              <div className={book.status === "在读" ? "sj-cover is-reading" : "sj-cover"}>
+              <div className={isReadingBook(book) ? "sj-cover is-reading" : "sj-cover"}>
+                {selecting ? (
+                  <span className={picked.includes(book.id) ? "sj-pick is-on" : "sj-pick"}>
+                    {picked.includes(book.id) ? (
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="3">
+                        <path d="m5 13 4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    ) : null}
+                  </span>
+                ) : null}
                 {bookCoverUrl(book) ? (
                   <img
                     src={bookCoverUrl(book)}
@@ -299,7 +512,7 @@ export default function EbookPage() {
                   />
                 ) : null}
                 <div className="sj-cover-fallback">{coverLetter(book.title)}</div>
-                {book.status === "在读" ? (
+                {isReadingBook(book) ? (
                   <span className="sj-cover-flag">正在读</span>
                 ) : null}
                 <div className="sj-card-actions">
@@ -329,13 +542,13 @@ export default function EbookPage() {
                     {(book.filename || "").split(".").pop()?.toUpperCase()}
                   </span>
                 ) : null}
-                {book.status ? (
+                {effectiveStatus(book) ? (
                   <span
                     className={
-                      book.status === "在读" ? "sj-badge live" : "sj-badge"
+                      isReadingBook(book) ? "sj-badge live" : "sj-badge"
                     }
                   >
-                    {book.status}
+                    {effectiveStatus(book)}
                   </span>
                 ) : null}
                 <span>{formatSize(book.filesize)}</span>
@@ -373,7 +586,31 @@ export default function EbookPage() {
               ) : null}
             </div>
           ))}
+          </div>
         </div>
+      )}
+
+      {seriesDialog ? (
+        <SeriesDialog
+          title={seriesDialog.initial ? "重命名系列" : "归入系列"}
+          initial={seriesDialog.initial}
+          suggestions={seriesNames}
+          onSubmit={(name) => runAssign(seriesDialog.ids, name)}
+          onClose={() => setSeriesDialog(null)}
+        />
+      ) : null}
+      {autoGroups ? (
+        <AutoSeriesDialog
+          groups={autoGroups}
+          onConfirm={confirmAuto}
+          onClose={() => setAutoGroups(null)}
+        />
+      ) : null}
+      {importOpen && (
+        <BatchImportDialog
+          onClose={() => setImportOpen(false)}
+          onDone={() => reload(true)}
+        />
       )}
 
       {detail && (
@@ -397,13 +634,6 @@ export default function EbookPage() {
           type="ebook"
           book={editing}
           onClose={() => setEditing(null)}
-          onSaved={() => reload(true)}
-        />
-      )}
-      {adding && (
-        <BookDialog
-          type="ebook"
-          onClose={() => setAdding(false)}
           onSaved={() => reload(true)}
         />
       )}

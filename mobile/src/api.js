@@ -68,6 +68,30 @@ export const api = {
     if (!res.ok) throw new Error('上传失败 HTTP ' + res.status)
     return res.json()
   },
+  /** 带进度的上传：onProgress(0~1)，用于导入时的遮罩层进度条 */
+  uploadProgress: (filename, blob, onProgress) =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', getBase() + '/api/upload/' + encodeURIComponent(filename))
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total)
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText || '{}'))
+          } catch (e) {
+            resolve({})
+          }
+        } else {
+          reject(new Error('上传失败 HTTP ' + xhr.status))
+        }
+      }
+      xhr.onerror = () => reject(new Error('上传失败：网络中断'))
+      xhr.ontimeout = () => reject(new Error('上传超时'))
+      xhr.timeout = 10 * 60 * 1000
+      xhr.send(blob)
+    }),
   /** 入库前判重：命中返回 { book }，没有则 { book: null } */
   findBook: (params = {}) => {
     const qs = new URLSearchParams()
@@ -87,6 +111,17 @@ export const api = {
       },
       15000
     ),
+  /** 同步封面与书目信息：EPUB 读内嵌，其它格式按书名联网查；force 重新查 */
+  enrichBook: (id, force = false) =>
+    request(
+      '/api/books/' + encodeURIComponent(id) + '/enrich',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force })
+      },
+      60000
+    ),
   /** 撤销刚入库的书（服务端置 deleted） */
   removeBook: (id) => request('/api/books/' + encodeURIComponent(id), { method: 'DELETE' }, 8000),
   /** 从 EPUB 文件里补书名/作者/出版社/封面，只填空字段、不覆盖手填内容 */
@@ -103,6 +138,13 @@ export const api = {
       },
       60000
     ),
+  /** 把多本书归到同一个系列；series 传空字符串表示移出 */
+  assignSeries: (ids, series) =>
+    request('/api/books/batch/series', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, series })
+    }, 15000),
   fileUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename),
   downloadUrl: (filename) => getBase() + '/api/files/' + encodeURIComponent(filename) + '?download=1',
   apkUrl: (filename) => getBase() + '/download/' + encodeURIComponent(filename || 'book-library-debug.apk'),

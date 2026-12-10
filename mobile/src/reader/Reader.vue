@@ -21,7 +21,19 @@ const props = defineProps({ book: { type: Object, required: true } })
 const emit = defineEmits(['close', 'progress'])
 
 const SETTINGS_KEY = 'booklib.reader.settings'
-const DEFAULT_SETTINGS = { fontSize: 18, lineHeight: 1.85, margin: 20, theme: 'paper' }
+const DEFAULT_SETTINGS = {
+  fontSize: 18,
+  lineHeight: 1.85,
+  margin: 20,
+  theme: 'paper',
+  // 夜间正文亮度：标准 / 柔和 / 极暗，默认柔和（比之前那档米白暗一截）
+  nightLevel: 'soft'
+}
+const nightLevels = [
+  { key: 'normal', label: '标准' },
+  { key: 'soft', label: '柔和' },
+  { key: 'deep', label: '极暗' }
+]
 
 function loadSettings() {
   try {
@@ -55,8 +67,12 @@ const pageInfo = ref({ page: 0, total: 0 })
 const restartable = ref(false)
 
 // AI 助手：直接复用 PC 设置页保存的那份配置
+// 选词菜单：{ text, x, y }，x/y 是相对视口的位置
+const selection = ref(null)
+
 const ai = ref({ ready: false, hint: '正在读取 PC 端 AI 配置…' })
 const aiQuestion = ref('')
+const aiSelected = ref('')
 const aiAnswer = ref('')
 const aiBusy = ref(false)
 const aiError = ref('')
@@ -271,6 +287,8 @@ let fadeInTimer = 0
 function turn(dir) {
   const target = format.value === 'epub' ? epubRef.value : format.value === 'pdf' ? pdfRef.value : format.value === 'cbz' ? cbzRef.value : scrollRef.value
   if (!target || pageFading.value) return
+  // 翻页了，上一页的选词菜单不该继续挂在屏幕上
+  if (selection.value) clearSelection()
   pageFading.value = true
   clearTimeout(fadeTimer)
   clearTimeout(fadeInTimer)
@@ -292,22 +310,28 @@ function seek(pct) {
 function goToc(item) {
   panel.value = ''
   chrome.value = false
+  if (selection.value) clearSelection()
   if (epubRef.value) epubRef.value.goTo(item.href)
 }
 
 function onTapZone() {
   panel.value = ''
+  if (selection.value) clearSelection()
   chrome.value = !chrome.value
 }
 
-/** AI 面板打开时才去读配置，避免每次进阅读器都请求 */
-function toggleAiPanel() {
-  if (panel.value === 'ai') {
+/**
+ * 打开目录 / AI / 设置时先收起选词菜单：菜单是 fixed + z-index 8，
+ * 不收起会浮在抽屉和设置面板上面。
+ */
+function togglePanel(name) {
+  if (panel.value === name) {
     panel.value = ''
     return
   }
-  panel.value = 'ai'
-  loadAiConfig()
+  if (selection.value) clearSelection()
+  panel.value = name
+  if (name === 'ai') loadAiConfig()
 }
 
 async function loadAiConfig() {
@@ -337,7 +361,9 @@ function activeReader() {
 }
 
 /** 只把当前页/章的文字发给模型，绝不整本上传 */
-async function getReaderContext() {
+async function getReaderContext(selected) {
+  // 选词问 AI 时只发选中的那段，整章留着给普通问答，省 token 也更准
+  if (selected) return String(selected).slice(0, 8000)
   const target = activeReader()
   let text = ''
   if (target && target.getChapterText) {
@@ -358,10 +384,11 @@ async function getReaderContext() {
   return String(text || '').slice(0, 8000)
 }
 
-async function askAI(question) {
+async function askAI(question, passedSelected) {
   const q = String(question || aiQuestion.value || '').trim()
   if (!q || aiBusy.value) return
   aiQuestion.value = ''
+  const selected = passedSelected || aiSelected.value || undefined
   aiError.value = ''
   if (!ai.value.ready) {
     await loadAiConfig()
@@ -374,7 +401,7 @@ async function askAI(question) {
   aiAnswer.value = ''
   aiController = new AbortController()
   try {
-    const context = await getReaderContext()
+    const context = await getReaderContext(selected)
     const meta = '《' + (props.book.title || '未命名') + '》' + (props.book.author ? ' · ' + props.book.author : '')
     const history = aiThread.value
       .slice(-2)
@@ -400,12 +427,95 @@ async function askAI(question) {
       }
     })
     aiThread.value.push({ q, a: aiAnswer.value })
+    aiSelected.value = ''
     if (aiThread.value.length > 4) aiThread.value.shift()
   } catch (e) {
     aiError.value = e && e.name === 'AbortError' ? '已停止' : (e && e.message) || 'AI 请求失败'
   } finally {
     aiBusy.value = false
     aiController = null
+  }
+}
+
+function clearSelection() {
+  selection.value = null
+  // 清掉 iframe / 正文里的高亮，菜单关掉后不留一块选中态
+  try {
+    const w = window.getSelection && window.getSelection()
+    if (w && w.removeAllRanges) w.removeAllRanges()
+  } catch (e) { /* ignore */ }
+  Array.from(document.querySelectorAll('iframe')).forEach((f) => {
+    try {
+      const sw = f.contentWindow && f.contentWindow.getSelection && f.contentWindow.getSelection()
+      if (sw && sw.removeAllRanges) sw.removeAllRanges()
+    } catch (e) { /* ignore */ }
+  })
+}
+
+function onSelect(sel) {
+  selection.value = sel
+}
+
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => fallbackCopy(text))
+  } else {
+    fallbackCopy(text)
+  }
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  try {
+    document.execCommand('copy')
+  } catch (e) { /* ignore */ }
+  document.body.removeChild(ta)
+}
+
+/** 翻译 / 问 AI 都借 AI 抽屉：翻译直接发问题，问 AI 先把选中的文字填进输入框 */
+function askAboutSelection(mode) {
+  const sel = selection.value
+  if (!sel || !sel.text) return
+  const text = sel.text
+  clearSelection()
+  panel.value = 'ai'
+  loadAiConfig()
+  if (mode === 'translate') {
+    aiQuestion.value = ''
+    askAI(aiQuick.find((q) => q.key === 'translate').prompt, text)
+  } else {
+    aiQuestion.value = '这段文字是什么意思？请结合上下文解释。'
+    // 记住选中文字，发送时作为上下文；用户也可以改成自己的问题
+    aiSelected.value = text
+  }
+}
+
+function webSearch(text) {
+  const url = 'https://www.bing.com/search?q=' + encodeURIComponent(text.slice(0, 200))
+  try {
+    window.open(url, '_blank', 'noopener')
+  } catch (e) {
+    location.href = url
+  }
+}
+
+function onSelectionAction(kind) {
+  const sel = selection.value
+  if (!sel || !sel.text) return
+  const text = sel.text
+  if (kind === 'copy') {
+    copyText(text)
+    clearSelection()
+  } else if (kind === 'search') {
+    clearSelection()
+    webSearch(text)
+  } else {
+    askAboutSelection(kind)
   }
 }
 
@@ -417,6 +527,7 @@ function clearAI() {
   if (aiController) aiController.abort()
   aiAnswer.value = ''
   aiQuestion.value = ''
+  aiSelected.value = ''
   aiError.value = ''
   aiThread.value = []
 }
@@ -476,7 +587,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="reader" :data-rd-theme="settings.theme">
+  <div class="reader" :data-rd-theme="settings.theme" :data-night-level="settings.nightLevel">
     <header class="rd-top" :class="{ hide: !chrome }">
       <button class="rd-icon" @click="emit('close')" aria-label="返回">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -487,18 +598,18 @@ onBeforeUnmount(() => {
         <b>{{ book.title || '未命名' }}</b>
         <span>{{ subtitle }}</span>
       </div>
-      <button v-if="toc.length" class="rd-icon" :class="{ on: panel === 'toc' }" @click="panel = panel === 'toc' ? '' : 'toc'" aria-label="目录">
+      <button v-if="toc.length" class="rd-icon" :class="{ on: panel === 'toc' }" @click="togglePanel('toc')" aria-label="目录">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
         </svg>
       </button>
-      <button class="rd-icon" :class="{ on: panel === 'ai' }" @click="toggleAiPanel" aria-label="AI 读书助手">
+      <button class="rd-icon" :class="{ on: panel === 'ai' }" @click="togglePanel('ai')" aria-label="AI 读书助手">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l1.7 4.5L18 9l-4.3 1.5L12 15l-1.7-4.5L6 9l4.3-1.5L12 3z" />
           <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z" />
         </svg>
       </button>
-      <button class="rd-icon" :class="{ on: panel === 'settings' }" @click="panel = panel === 'settings' ? '' : 'settings'" aria-label="阅读设置">
+      <button class="rd-icon" :class="{ on: panel === 'settings' }" @click="togglePanel('settings')" aria-label="阅读设置">
         <span class="rd-aa">Aa</span>
       </button>
     </header>
@@ -532,6 +643,7 @@ onBeforeUnmount(() => {
         @progress="onProgress"
         @toc="toc = $event"
         @toggle="onTapZone"
+        @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
         @located="onLocated"
@@ -546,6 +658,7 @@ onBeforeUnmount(() => {
         :start-page="startPage"
         @progress="onProgress"
         @toggle="onTapZone"
+        @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
         @error="onReaderError"
@@ -558,6 +671,7 @@ onBeforeUnmount(() => {
         :start-pct="startPct"
         @progress="onProgress"
         @toggle="onTapZone"
+        @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
       />
@@ -570,11 +684,28 @@ onBeforeUnmount(() => {
         :start-pct="startPct"
         @progress="onProgress"
         @toggle="onTapZone"
+        @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
       />
 
       <div class="rd-page-veil" :class="{ on: pageFading }"></div>
+
+      <!-- 选词菜单：贴在选中文字上方，ViewBox 内做边界收拢 -->
+      <transition name="rd-fade">
+        <div
+          v-if="selection"
+          class="rd-selection-menu"
+          :style="{ left: selection.x + 'px', top: selection.y + 'px' }"
+          @click.stop
+        >
+          <button @click="onSelectionAction('translate')">翻译</button>
+          <button @click="onSelectionAction('ask')">问 AI</button>
+          <button @click="onSelectionAction('copy')">复制</button>
+          <button @click="onSelectionAction('search')">搜网页</button>
+          <span class="rd-sel-arrow"></span>
+        </div>
+      </transition>
     </div>
 
     <transition name="rd-fade">
@@ -699,6 +830,20 @@ onBeforeUnmount(() => {
               @click="settings.theme = t.key; settings.themeTouched = true"
             >
               {{ t.label }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="settings.theme === 'night'" class="rd-row col">
+          <span>夜间亮度</span>
+          <div class="rd-themes">
+            <button
+              v-for="lv in nightLevels"
+              :key="lv.key"
+              :class="['rd-theme', 'rd-level', { on: settings.nightLevel === lv.key }]"
+              @click="settings.nightLevel = lv.key"
+            >
+              {{ lv.label }}
             </button>
           </div>
         </div>

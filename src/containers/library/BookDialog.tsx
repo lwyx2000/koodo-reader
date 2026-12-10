@@ -18,6 +18,7 @@ const emptyForm = {
   year: "",
   pages: "",
   status: "",
+  series: "",
   summary: "",
 };
 
@@ -33,6 +34,7 @@ export default function BookDialog({ type, book, onClose, onSaved }: Props) {
     year: book?.year ? String(book.year) : emptyForm.year,
     pages: book?.pages ? String(book.pages) : emptyForm.pages,
     status: book?.status || emptyForm.status,
+    series: book?.series || emptyForm.series,
     summary: book?.summary || emptyForm.summary,
   });
   const [busy, setBusy] = useState(false);
@@ -105,6 +107,10 @@ export default function BookDialog({ type, book, onClose, onSaved }: Props) {
       updated_at: now,
       tags: book?.tags || [],
       note: book?.note || "",
+      series: form.series.trim() || null,
+      // 显式声明这次改了系列：服务端只对带标记的请求覆盖 series，
+      // 防止旧客户端用缓存里的空值抹掉电脑上归好的组
+      seriesTouched: true,
     };
     try {
       await saveBook(payload);
@@ -225,6 +231,16 @@ export default function BookDialog({ type, book, onClose, onSaved }: Props) {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="full">
+            <label>系列 / 丛书</label>
+            <input
+              className="sj-input"
+              value={form.series}
+              placeholder="留空表示不属于任何系列；同一套书填同一个名字"
+              onChange={(e) => setField("series", e.target.value)}
+            />
           </div>
 
           <div className="full">

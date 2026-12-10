@@ -7,46 +7,21 @@ import { showToast } from '../ui/toast'
 import { useCoverSrc } from '../reader/coverSource'
 
 const props = defineProps({ book: { type: Object, required: true } })
-const emit = defineEmits(['close', 'read', 'updated'])
+const emit = defineEmits(['close', 'read', 'updated', 'saved'])
+
+const syncing = ref(false)
+// 用户是否在详情里动过「系列」。没动过就不能把本地旧的 series 推上去，
+// 否则会把电脑上刚归好的系列清空（本地还没同步到那个分组）。
+const seriesTouched = ref(false)
 
 const form = reactive({
   ...props.book,
   // 有进度但没标状态的书，详情里也显示成「在读」，和书架保持一致
   status: props.book.status || effectiveStatus(props.book),
+  series: props.book.series || '',
   tagText: (props.book.tags || []).join('、')
 })
 const coverSrc = useCoverSrc(() => form.cover_url)
-const syncing = ref(false)
-
-/** 从 EPUB 文件里读书名/作者/出版社和封面，只补空缺、不覆盖手填字段 */
-async function syncMeta() {
-  if (syncing.value || !form.filename) return
-  syncing.value = true
-  try {
-    const res = await api.enrichBook(form.id)
-    if (res.error) {
-      showToast(res.error)
-      return
-    }
-    const updated = res.updated || {}
-    const names = { title: '书名', author: '作者', publisher: '出版社', cover_url: '封面' }
-    const filled = Object.keys(updated).map((k) => names[k] || k)
-    // 服务端已改好并返回最新记录：本地直接落库但不入同步队列，
-    // 避免待推送的旧副本反向覆盖服务端结果。
-    const latest = res.book || { ...form, ...updated }
-    await saveBook(latest, false)
-    for (const k of ['title', 'author', 'publisher', 'cover_url']) {
-      if (k in latest) form[k] = latest[k]
-    }
-    form.tagText = (latest.tags || []).join('、')
-    emit('updated', latest)
-    showToast(filled.length ? '已更新：' + filled.join('、') : (res.message || '信息已经是最新的'))
-  } catch (e) {
-    showToast('同步失败：' + (e.message || '请确认已连接后端'))
-  } finally {
-    syncing.value = false
-  }
-}
 
 function formatSize(bytes) {
   const n = Number(bytes || 0)
@@ -59,6 +34,15 @@ function formatSize(bytes) {
 function persisted() {
   const tags = form.tagText.split(/[、,，]/).map((s) => s.trim()).filter(Boolean)
   const record = { ...form, tags }
+  // 编辑必须推进 updated_at：服务端靠它判断谁更新，也能让其它设备增量同步到本次改动。
+  record.updated_at = new Date().toISOString()
+  if (!seriesTouched.value) {
+    // 系列是共享字段：本地可能落后于服务端，没动过就别带上去覆盖别人归好的组。
+    delete record.series
+  } else {
+    record.series = String(form.series || '').trim()
+    record.seriesTouched = true
+  }
   saveBook(record)
   return record
 }
@@ -77,6 +61,38 @@ function remove() {
   if (!confirm('确定删除这本书？')) return
   deleteBook(form.id)
   emit('close')
+}
+
+/** 同步封面：服务端优先读 EPUB 内嵌，PDF/mobi 等按书名联网查 */
+async function syncCover(force = false) {
+  if (syncing.value) return
+  syncing.value = true
+  try {
+    const res = await api.enrichBook(form.id, force)
+    if (res && res.error) {
+      showToast('同步失败：' + res.error, 3500)
+      return
+    }
+    const book = res && res.book ? res.book : null
+    const updated = (res && res.updated) || {}
+    if (book) {
+      // 服务端已写好，本地静默更新，避免同步时把旧封面推回去
+      const local = { ...props.book, ...book, updated_at: book.updated_at || new Date().toISOString() }
+      await saveBook(local, false)
+      Object.assign(form, book)
+      form.tagText = (book.tags || []).join('、')
+    } else {
+      Object.assign(form, updated)
+    }
+    emit('saved')
+    const n = Object.keys(updated).length
+    if (n) showToast(`已同步 ${n} 项信息`)
+    else showToast((res && res.message) || '信息与现有记录一致')
+  } catch (e) {
+    showToast('同步失败：' + ((e && e.message) || '请确认书库服务可用'), 3500)
+  } finally {
+    syncing.value = false
+  }
 }
 </script>
 
@@ -100,7 +116,17 @@ function remove() {
     </div>
 
     <div class="detail-body">
-      <img v-if="coverSrc" class="detail-cover" :src="coverSrc" alt="" />
+      <div class="detail-cover-wrap">
+        <img v-if="coverSrc" class="detail-cover" :src="coverSrc" alt="" />
+        <button
+          v-if="form.type === 'ebook' && form.filename"
+          class="btn detail-sync-btn"
+          :disabled="syncing"
+          @click="syncCover(!!form.cover_url)"
+        >
+          {{ syncing ? '正在查找封面…' : form.cover_url ? '重新同步封面' : '同步封面' }}
+        </button>
+      </div>
 
       <div class="settings-card">
         <div class="type-row">
@@ -145,6 +171,8 @@ function remove() {
         <select v-model="form.status">
           <option value="">未标记</option><option>想读</option><option>在读</option><option>已读</option>
         </select>
+        <label>系列 / 丛书</label>
+        <input v-model="form.series" @input="seriesTouched = true" placeholder="同一套书填同一个名字，书架上会折叠成文件夹" />
         <label>标签（用顿号或逗号分隔）</label>
         <input v-model="form.tagText" />
         <label>备注</label>
@@ -156,13 +184,6 @@ function remove() {
     <div class="detail-footer">
       <button v-if="form.type === 'ebook' && form.filename" class="btn primary" @click="startRead">开始阅读</button>
       <button class="btn" @click="save">保存</button>
-      <button
-        v-if="form.type === 'ebook' && form.filename"
-        class="btn"
-        :disabled="syncing"
-        title="从 EPUB 文件里读取书名、作者、出版社与封面，只填补空缺"
-        @click="syncMeta"
-      >{{ syncing ? '同步中…' : '同步封面信息' }}</button>
       <a v-if="form.type === 'ebook' && form.filename" class="btn" :href="api.downloadUrl(form.filename)" download>下载</a>
     </div>
   </div>

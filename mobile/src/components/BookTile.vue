@@ -10,7 +10,10 @@ const props = defineProps({
   /** 格式徽标：EPUB / PDF / MOBI… */
   format: { type: String, default: '' },
   /** 文件已缓存到本机，离线也能翻 */
-  cached: { type: Boolean, default: false }
+  cached: { type: Boolean, default: false },
+  /** 整理模式：显示勾选标记 */
+  selectable: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false }
 })
 defineEmits(['open'])
 
@@ -41,7 +44,7 @@ const coverSrc = useCoverSrc(() => props.book.cover_url)
 </script>
 
 <template>
-  <div class="book-tile" @click="$emit('open', book)">
+  <div class="book-tile" :class="{ 'is-selected': selected }" @click="$emit('open', book)">
     <div class="tile-cover" :class="{ 'is-reading': reading }">
       <img
         v-if="coverSrc"
@@ -52,7 +55,20 @@ const coverSrc = useCoverSrc(() => props.book.cover_url)
       />
       <div v-else class="tile-ph"><span>{{ letter }}</span></div>
       <span v-if="reading" class="tile-flag">在读</span>
-      <slot name="action" />
+      <span v-if="selectable" class="pick-badge" :class="{ on: selected }">
+        <svg
+          v-if="selected"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="m5 13 4 4L19 7" />
+        </svg>
+      </span>
+      <slot v-if="!selectable" name="action" />
     </div>
 
     <div class="tile-title" :title="book.title">{{ book.title }}</div>

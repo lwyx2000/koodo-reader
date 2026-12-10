@@ -20,6 +20,16 @@ export const sideMenu = [
     mode: "summary",
   },
   {
+    name: "Kindle",
+    icon: "internet",
+    mode: "kindle",
+  },
+  {
+    name: "Guide",
+    icon: "idea",
+    mode: "guide",
+  },
+  {
     name: "Me",
     icon: "setting",
     mode: "me",

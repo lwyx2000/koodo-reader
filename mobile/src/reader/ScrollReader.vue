@@ -6,11 +6,13 @@ const props = defineProps({
   settings: { type: Object, required: true },
   startPct: { type: Number, default: 0 }
 })
-const emit = defineEmits(['progress', 'toggle', 'ready', 'next', 'prev'])
+const emit = defineEmits(['progress', 'toggle', 'ready', 'next', 'prev', 'select'])
 
 const scroller = ref(null)
 let timer = 0
 let restored = false
+// 选词菜单浮在正文上，正文一滚就贴不住了，滚开就收起
+let selOpen = false
 
 function report() {
   const el = scroller.value
@@ -21,6 +23,10 @@ function report() {
 }
 
 function onScroll() {
+  if (selOpen) {
+    selOpen = false
+    emit('select', null)
+  }
   clearTimeout(timer)
   timer = setTimeout(report, 120)
 }
@@ -28,7 +34,40 @@ function onScroll() {
 function onTap(e) {
   const tag = (e.target && e.target.tagName) || ''
   if (tag === 'A') return
+  // 选中文字时不要顺手把工具栏切出来
+  const sel = window.getSelection && window.getSelection()
+  if (sel && String(sel).trim()) return
   emit('toggle')
+}
+
+/* 选词：拖选/长按后把文字和位置交给父层弹菜单 */
+let selTimer = 0
+function onSelection() {
+  clearTimeout(selTimer)
+  selTimer = setTimeout(() => {
+    const sel = window.getSelection && window.getSelection()
+    const text = sel ? String(sel).trim() : ''
+    if (!text) {
+      selOpen = false
+      emit('select', null)
+      return
+    }
+    try {
+      const range = sel.rangeCount ? sel.getRangeAt(0) : null
+      if (!range || range.collapsed) return
+      const r = range.getBoundingClientRect()
+      if (!r.width && !r.height) return
+      selOpen = true
+      emit('select', {
+        text: text.slice(0, 4000),
+        x: Math.max(60, Math.min(r.left + r.width / 2, window.innerWidth - 60)),
+        y: Math.max(56, r.top)
+      })
+    } catch (e) {
+      selOpen = false
+      emit('select', null)
+    }
+  }, 140)
 }
 
 /* 左右滑动翻页；纵向滚动是原生行为，不做拦截 */
@@ -57,6 +96,7 @@ function onSwipeEnd(e) {
 onMounted(() => {
   const el = scroller.value
   if (el) el.addEventListener('scroll', onScroll, { passive: true })
+  document.addEventListener('selectionchange', onSelection, { passive: true })
   if (props.startPct > 0) {
     setTimeout(() => {
       if (!el) return
@@ -79,6 +119,8 @@ watch(
 
 onBeforeUnmount(() => {
   clearTimeout(timer)
+  clearTimeout(selTimer)
+  document.removeEventListener('selectionchange', onSelection)
   if (scroller.value) scroller.value.removeEventListener('scroll', onScroll)
 })
 

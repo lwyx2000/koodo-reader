@@ -11,7 +11,7 @@ const props = defineProps({
   /** 用来缓存定位表（book.id），避免每次打开都重新生成、进度一开始不准 */
   bookKey: { type: String, default: '' }
 })
-const emit = defineEmits(['progress', 'toc', 'toggle', 'ready', 'error', 'next', 'prev', 'located'])
+const emit = defineEmits(['progress', 'toc', 'toggle', 'ready', 'error', 'next', 'prev', 'located', 'select'])
 
 const host = ref(null)
 let book = null
@@ -22,15 +22,27 @@ let destroyed = false
 const THEME = {
   paper: { color: '#2f2a24', bg: '#f4efe4', link: '#9d5327' },
   sepia: { color: '#4a3b26', bg: '#efe2c9', link: '#8a5a12' },
-  night: { color: '#d9d0c1', bg: '#14120f', link: '#d99a63' }
+  night: { color: '#c9bfb0', bg: '#14120f', link: '#d99a63' }
+}
+
+// 夜间亮度档位：正文色、纸面色、插图滤镜一起变，和 reader.css 三档一一对应。
+// 关键：iframe 自己要有实色背景，光靠父容器透出来在部分 WebView 上会露白。
+const NIGHT_LEVELS = {
+  normal: { color: '#c9bfb0', bg: '#14120f', link: '#d99a63', img: 'brightness(0.82) saturate(0.9)' },
+  soft: { color: '#b5aa9c', bg: '#080706', link: '#c68a55', img: 'brightness(0.7) saturate(0.86)' },
+  deep: { color: '#9d9385', bg: '#000000', link: '#b8804c', img: 'brightness(0.6) saturate(0.82)' }
 }
 
 function themeRules() {
-  const t = THEME[props.settings.theme] || THEME.paper
+  const isNight = props.settings.theme === 'night'
+  const level = NIGHT_LEVELS[props.settings.nightLevel] || NIGHT_LEVELS.soft
+  const t = isNight ? { ...THEME.night, ...level } : THEME[props.settings.theme] || THEME.paper
+  // 夜间书里的插图常常是白底扫描图，跟着纸面一起压暗，不然一翻页就一片白
+  const imgFilter = isNight ? { filter: level.img } : {}
   return {
-    html: { background: 'transparent' },
+    html: { background: t.bg },
     body: {
-      background: 'transparent',
+      background: t.bg,
       color: t.color,
       'font-family': '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Serif SC", serif',
       'line-height': String(props.settings.lineHeight),
@@ -41,7 +53,7 @@ function themeRules() {
     },
     p: { margin: '0 0 0.85em' },
     'h1, h2, h3, h4': { 'line-height': '1.4', 'margin': '1.2em 0 0.6em' },
-    img: { 'max-width': '100%', 'height': 'auto' },
+    img: { 'max-width': '100%', 'height': 'auto', ...imgFilter },
     'a, a:visited': { color: t.link },
     blockquote: { margin: '1em 0', 'padding-left': '1em', 'border-left': '3px solid ' + t.link + '55', opacity: '0.9' },
     '::selection': { background: t.link + '33' }
@@ -104,6 +116,9 @@ const LOC_PREFIX = 'booklib.loc.'
 // 用户一旦开始滑动，后台的定位校准就不能再抢滚动条，否则会出现
 // 「先看到下面的内容，又被拉回上面」的跳动。
 let userInteracted = false
+// 选词菜单是浮在正文上的，正文一滚它就贴不住文字了：记住弹出时的滚动位置，滚开就收起
+let selOpen = false
+let selTop = 0
 
 /* ---------- 滚动位置守卫 ----------
    真机上偶尔会出现「手没动，位置自己往回跑一大截」：epub.js 在插入/回收章节时
@@ -416,8 +431,57 @@ function bindTaps(contents) {
     }
     const tag = (e.target && e.target.tagName) || ''
     if (tag === 'A') return
+    // 选中文字时不要顺手把工具栏切出来
+    try {
+      const sel = doc.getSelection()
+      if (sel && String(sel).trim()) return
+    } catch (e) { /* ignore */ }
     emit('toggle')
   })
+
+  /* ---------- 选词：长按/拖选后把文字和位置交给父层弹菜单 ---------- */
+  let selTimer = 0
+  doc.addEventListener(
+    'selectionchange',
+    () => {
+      clearTimeout(selTimer)
+      selTimer = setTimeout(() => {
+        let sel
+        try {
+          sel = doc.getSelection()
+        } catch (e) {
+          return
+        }
+        const text = sel ? String(sel).trim() : ''
+        if (!text || suppressClick) {
+          selOpen = false
+          emit('select', null)
+          return
+        }
+        try {
+          const range = sel.rangeCount ? sel.getRangeAt(0) : null
+          if (!range || range.collapsed) return
+          const r = range.getBoundingClientRect()
+          if (!r.width && !r.height) return
+          // iframe 内的坐标要加上它在本页的位置，菜单才能贴在文字上
+          const frame = doc.defaultView && doc.defaultView.frameElement
+          const fr = frame ? frame.getBoundingClientRect() : { left: 0, top: 0 }
+          selOpen = true
+          const c = scroller()
+          selTop = c ? c.scrollTop : 0
+          emit('select', {
+            text: text.slice(0, 4000),
+            x: Math.max(60, Math.min(fr.left + r.left + r.width / 2, window.innerWidth - 60)),
+            y: Math.max(56, fr.top + r.top)
+          })
+        } catch (e) {
+          selOpen = false
+          emit('select', null)
+        }
+      }, 140)
+    },
+    { passive: true }
+  )
 }
 
 function spineItems() {
@@ -456,6 +520,31 @@ function emitProgress(loc) {
    位置，比按脊索引估算直观，也不会因为定位表采样粒度粗而卡住不动。 */
 let maxScrollSeen = 0
 
+/**
+ * 当前可见内容最多能算到全书多少。
+ * epub.js 已经按字符算好了 currentLocation().end.percentage（这一章结束处的位置），
+ * 拿它当上限即可：连续滚动是边滚边长高的，刚打开时只有前一两个章节、后面的章节
+ * 还是估算高度，这时「滚到已加载部分的底部」会被除成很高的比例，甚至直接算成
+ * 100%（整本书变成「已读完」，而且服务端进度只增不减，永远退不回来）。
+ */
+function chapterCap() {
+  try {
+    const cur = rendition && rendition.currentLocation()
+    const end = cur && cur.end
+    if (!end) return null
+    if (typeof end.percentage === 'number' && isFinite(end.percentage)) {
+      return Math.min(0.999, Math.max(0, end.percentage))
+    }
+    const items = spineItems()
+    if (items.length > 1 && typeof end.index === 'number' && end.index < items.length - 1) {
+      return Math.min(0.999, (end.index + 1) / items.length)
+    }
+  } catch (e) {
+    /* 没有定位表就退回原始比例 */
+  }
+  return null
+}
+
 function pctFromScroll() {
   const m = rendition && rendition.manager
   const c = m && m.container
@@ -464,14 +553,23 @@ function pctFromScroll() {
   maxScrollSeen = Math.max(maxScrollSeen, c.scrollHeight)
   const max = maxScrollSeen - c.clientHeight
   if (max <= 0) return 0
-  return Math.min(1, Math.max(0, c.scrollTop / max))
+  let pct = Math.min(1, Math.max(0, c.scrollTop / max))
+  const cap = chapterCap()
+  if (cap !== null && pct > cap) pct = cap
+  return pct
 }
 
 let scrollTimer = 0
 let lastScrollAt = 0
 function onScroll() {
   lastScrollAt = Date.now()
-  guardScroll(scroller())
+  const c = scroller()
+  guardScroll(c)
+  if (selOpen && c && Math.abs(c.scrollTop - selTop) > 16) {
+    // 正文滚走了，浮在旧位置上的选词菜单要跟着收起
+    selOpen = false
+    emit('select', null)
+  }
   clearTimeout(scrollTimer)
   scrollTimer = setTimeout(() => {
     if (destroyed || !rendition) return
@@ -643,7 +741,7 @@ onMounted(async () => {
       }
     }
     // 开发期调试钩子：方便用 CDP 检查滚动/定位行为，生产构建不会保留
-    if (import.meta.env.DEV) window.__rd = { book, rendition }
+    if (import.meta.env.DEV) window.__rd = { book, rendition, pctFromScroll, chapterCap }
     if (!destroyed) emit('ready')
     // 后台生成定位表，让百分比变准（不阻塞首屏）；已经缓存过就不重复算
     try {
@@ -665,7 +763,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => [props.settings.fontSize, props.settings.lineHeight, props.settings.margin, props.settings.theme],
+  () => [props.settings.fontSize, props.settings.lineHeight, props.settings.margin, props.settings.theme, props.settings.nightLevel],
   () => applyTheme()
 )
 

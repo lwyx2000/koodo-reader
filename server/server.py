@@ -3,6 +3,7 @@
 
 Standard library only. Data and ebook files live in DATA_DIR (host bind mount).
 """
+import difflib
 import hashlib
 import html
 import json
@@ -104,6 +105,8 @@ db.executescript(
         status TEXT,
         tags TEXT,
         note TEXT,
+        -- 丛书/系列名：同一套书的系列名相同，书架上折叠成一个文件夹
+        series TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0
@@ -134,9 +137,28 @@ db.executescript(
         count INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (name, day)
     );
+    -- 按书名查封面的结果缓存，避免批量补封面时反复请求同一本书
+    CREATE TABLE IF NOT EXISTS title_cover_cache (
+        qkey TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        fetched_at TEXT NOT NULL
+    );
     """
 )
 db.commit()
+
+# 老库补列：CREATE TABLE IF NOT EXISTS 不会给已有表加字段
+with DB_LOCK:
+    _cols = {r["name"] for r in db.execute("PRAGMA table_info(books)").fetchall()}
+    for _name, _ddl in (
+        ("series", "series TEXT"),
+        # 上次「补封面」尝试的时间与结果：试过没补到的书 7 天内不再重复联网
+        ("enrich_at", "enrich_at TEXT"),
+        ("enrich_hit", "enrich_hit INTEGER DEFAULT 0"),
+    ):
+        if _name not in _cols:
+            db.execute("ALTER TABLE books ADD COLUMN " + _ddl)
+            db.commit()
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
 
@@ -169,6 +191,58 @@ def fetch_text(url, timeout=12, referer=None):
 def clean_isbn(value):
     v = re.sub(r"[^0-9Xx]", "", str(value or ""))
     return v.upper()
+
+
+def clean_series(value):
+    """系列名规范化：去首尾空白、合并连续空白、去掉外层书名号，最长 60 字。"""
+    s = str(value or "").replace("\u3000", " ").strip()
+    s = re.sub(r"\s+", " ", s)
+    s = s.strip("《》<>\"' ")
+    return s[:60] or None
+
+
+def series_names():
+    """库里已有的系列名（去重），用来判断新书该归到哪个文件夹。"""
+    with DB_LOCK:
+        rows = db.execute(
+            "SELECT series FROM books WHERE deleted=0 AND series IS NOT NULL AND TRIM(series)<>'' "
+            "GROUP BY series"
+        ).fetchall()
+    return [r["series"] for r in rows if r["series"]]
+
+
+def title_base(title):
+    """书名基名：「罗马人的故事13：最后一章」→「罗马人的故事」，「可怕的科学·数学」→「可怕的科学」。"""
+    t = str(title or "").strip()
+    t = re.split(r"[0-9０-９：:（(・·\-—\s/]", t, 1)[0]
+    return t.strip("《》<>\"' ")
+
+
+def match_series(title, names=None):
+    """新书能不能直接归进已有系列。
+
+    判定从严（宁可漏归也不错归）：书名以系列名开头、或基名与系列名完全一致，
+    或系列名（≥4 字）完整出现在书名里。命中多个取最长（最具体的）那个。
+    """
+    title = str(title or "").strip()
+    if not title:
+        return None
+    if names is None:
+        names = series_names()
+    base = title_base(title)
+    best = None
+    for name in names:
+        name = str(name or "").strip()
+        if len(name) < 2:
+            continue
+        got = (
+            title.startswith(name)
+            or base == name
+            or (len(name) >= 4 and name in title)
+        )
+        if got and (best is None or len(name) > len(best)):
+            best = name
+    return best
 
 
 def active_books():
@@ -225,6 +299,8 @@ def find_duplicate(isbn=None, filename=None, filesize=None, title=None,
 def apply_changes(changes):
     """把一批 upsert / delete 落到 books 表，返回成功应用的 id 列表。"""
     applied = []
+    # 新书入库时用来判断归属哪个系列；取一次快照，循环里不重复查
+    known_series = series_names()
     with DB_LOCK:
         for ch in changes:
             op = ch.get("op") or "upsert"
@@ -265,12 +341,36 @@ def apply_changes(changes):
                 "status": b.get("status"),
                 "tags": json.dumps(tags, ensure_ascii=False),
                 "note": b.get("note"),
+                "series": clean_series(b.get("series")),
                 "updated_at": ts,
                 "deleted": 0,
             }
             cols = ",".join(fields.keys())
             marks = ",".join("?" for _ in fields)
             vals = list(fields.values())
+            # series 是共享字段：只有明确声明「这次改了系列」才允许覆盖。
+            # 老版本 App 不带 seriesTouched，会用本地缓存的旧值（常为空）覆盖
+            # 电脑上刚归好的分组；这里一律保留服务端现值挡住这种回退。
+            # 「移出系列」走 /api/books/batch/series 专用接口，不受影响。
+            if existing:
+                cur_row = db.execute(
+                    "SELECT series FROM books WHERE id=?", (bid,)
+                ).fetchone()
+                cur_series = clean_series(cur_row["series"]) if cur_row else ""
+                if not b.get("seriesTouched"):
+                    fields["series"] = cur_series
+                    cols = ",".join(fields.keys())
+                    marks = ",".join("?" for _ in fields)
+                    vals = list(fields.values())
+            # 新书没写系列时，按书名自动归入已有系列（扫进第 13 本不会掉队）。
+            # 只在新建时判断：已有记录被移出系列后，同步回来不会又被塞回去。
+            if not existing and not fields.get("series"):
+                auto = match_series(fields.get("title"), known_series)
+                if auto:
+                    fields["series"] = auto
+                    cols = ",".join(fields.keys())
+                    marks = ",".join("?" for _ in fields)
+                    vals = list(fields.values())
             if existing:
                 sets = ",".join(k + "=?" for k in fields)
                 db.execute("UPDATE books SET " + sets + " WHERE id=?", vals + [bid])
@@ -329,16 +429,44 @@ def compute_stats(books):
     recent30 = 0
     in_progress = 0
     finished = 0
+    series_counter = Counter()
+    no_cover = 0
+    no_isbn = 0
+    no_file = 0
+    no_author = 0
+    reading_list = []
 
     for book in books:
         by_type[book.get("type") or "unknown"] += 1
         by_status[book.get("status") or "未标记"] += 1
         pct = float(book.get("progress") or 0)
-        if pct > 0:
-            if pct >= 99:
-                finished += 1
-            else:
-                in_progress += 1
+        status = (book.get("status") or "").strip()
+        # 与书架/App 的 effectiveStatus 同一口径：进度优先（>=99.5 已读，
+        # >0 在读），没有进度才看手动标记。避免汇总页与书架数字对不上。
+        if pct >= 99.5:
+            finished += 1
+        elif pct > 0:
+            in_progress += 1
+        elif status == "已读":
+            finished += 1
+        elif status == "在读":
+            in_progress += 1
+        # 继续阅读只列真正有进度的书：手动标了在读但没读过的，没有进度可展示
+        if 0 < pct < 99.5:
+            reading_list.append(book)
+        series = (book.get("series") or "").strip()
+        if series:
+            series_counter[series] += 1
+        # 体检只看电子书：点进去落在电子书页，数字与列表必须对得上
+        if book.get("type") == "ebook":
+            if not book.get("cover_url"):
+                no_cover += 1
+            if not book.get("isbn"):
+                no_isbn += 1
+            if not book.get("filename"):
+                no_file += 1
+            if not (book.get("author") or "").strip():
+                no_author += 1
         for tag in book.get("tags") or []:
             tag = str(tag).strip()
             if tag:
@@ -371,6 +499,14 @@ def compute_stats(books):
         key = "%04d-%02d" % (year, month)
         monthly.append({"month": key, "count": by_month.get(key, 0)})
 
+    reading_list.sort(
+        key=lambda b: (b.get("progress_at") or b.get("updated_at") or ""), reverse=True
+    )
+    recent_books = sorted(
+        books, key=lambda b: (b.get("created_at") or ""), reverse=True
+    )[:8]
+    last_added = max([b.get("created_at") or "" for b in books] or [""])
+
     return {
         "total": len(books),
         "ebook": by_type.get("ebook", 0),
@@ -389,6 +525,22 @@ def compute_stats(books):
         "withCover": with_cover,
         "inProgress": in_progress,
         "finished": finished,
+        # ---- 汇总页「驾驶舱」用的延伸数据 ----
+        "seriesCount": len(series_counter),
+        "seriesBooks": sum(series_counter.values()),
+        "topSeries": [
+            {"name": name, "count": count}
+            for name, count in series_counter.most_common(6)
+        ],
+        "needs": {
+            "cover": no_cover,
+            "isbn": no_isbn,
+            "file": no_file,
+            "author": no_author,
+        },
+        "readingList": reading_list[:6],
+        "recentBooks": recent_books,
+        "lastAddedAt": last_added or None,
         "generatedAt": now_iso(),
     }
 
@@ -1028,6 +1180,189 @@ def get_isbn_meta(isbn):
     return meta
 
 
+# ---- 按书名/作者查封面 ---------------------------------------------------
+# 非 EPUB（pdf/mobi/txt...）没有统一的内嵌封面，只能联网按书名找。
+# 豆瓣 subject_suggest 免费、无需 key、响应快，且直接给封面地址，作为首选；
+# 书名检索接口只给 ISBN，拿到 ISBN 后再走已有的 ISBN 链路取封面，作为兜底。
+
+TITLE_CACHE_TTL = int(os.environ.get("TITLE_CACHE_TTL", "86400"))
+TITLE_MATCH_MIN = float(os.environ.get("TITLE_MATCH_MIN", "0.62"))
+
+
+def clean_search_title(title, filename=None):
+    """把书名/文件名整理成适合检索的词：去掉时间戳、扩展名、画质标签与卷册后缀。"""
+    s = str(title or "").strip()
+    if not s and filename:
+        s = os.path.splitext(os.path.basename(str(filename)))[0]
+    s = re.sub(r"^\d{8,}[-_\s]+", "", s)           # 1796818331770-制造漫画
+    s = re.sub(r"\d{5,}_", "", s)                   # 145440_丰子恺漫画集
+    s = re.sub(r"[（(](?:套装)?(?:全|共)?[\d一二三四五六七八九十百]+[册卷][)）]$", "", s)
+    s = re.sub(r"[《》〈〉\[\]【】]", "", s)
+    s = re.sub(r"\.(epub|pdf|mobi|azw3?|txt|fb2|cbz|cbr|md|docx|html)$", "", s, flags=re.I)
+    s = re.sub(r"[_\-]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def norm_title_key(s):
+    """书名归一化：只保留中英文与数字，用于相似度比较。"""
+    s = str(s or "").lower()
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", s)
+
+
+def title_similarity(a, b):
+    na, nb = norm_title_key(a), norm_title_key(b)
+    if not na or not nb:
+        return 0.0
+    if na == nb:
+        return 1.0
+    if na in nb or nb in na:
+        return 0.9 * min(len(na), len(nb)) / max(len(na), len(nb))
+    return difflib.SequenceMatcher(None, na, nb).ratio()
+
+
+def author_conflict(author_a, author_b):
+    """两边都写了作者且明显不是一个人时，判为串书。"""
+    a, b = norm_title_key(author_a), norm_title_key(author_b)
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return False
+    return title_similarity(a, b) < 0.3
+
+
+def _cover_key(seed):
+    return "title-" + hashlib.md5(str(seed).encode("utf-8")).hexdigest()[:16]
+
+
+def _douban_cover_url(pic):
+    """subject_suggest 给的是小图 s/public，换成大图 l/public。"""
+    return re.sub(r"/s/public/", "/l/public/", str(pic or ""))
+
+
+def lookup_douban_title(title, author=None):
+    """豆瓣图书联想：按书名找候选，校验标题/作者后返回带封面的书目。"""
+    url = "https://book.douban.com/j/subject_suggest?q=" + urllib.parse.quote(title)
+    raw = fetch_text(url, timeout=8, referer="https://book.douban.com/")
+    items = json.loads(raw.decode("utf-8", "ignore"))
+    if not isinstance(items, list):
+        return None
+    candidates = [x for x in items if isinstance(x, dict) and x.get("type") == "b"]
+    best, best_score = None, 0.0
+    for item in candidates:
+        score = title_similarity(title, item.get("title"))
+        if author_conflict(author, item.get("author_name")):
+            score *= 0.45
+        if score > best_score:
+            best, best_score = item, score
+    if not best or best_score < TITLE_MATCH_MIN:
+        return None
+
+    result = {
+        "title": best.get("title") or title,
+        "author": best.get("author_name"),
+        "year": int(best["year"]) if str(best.get("year") or "").isdigit() else None,
+        "publisher": None,
+        "isbn": None,
+        "summary": None,
+        "source": "douban",
+        "cover_url": None,
+        "match_score": round(best_score, 3),
+    }
+    pic = _douban_cover_url(best.get("pic"))
+    if pic:
+        try:
+            result["cover_url"] = save_remote_cover(
+                _cover_key(result["title"] + str(author or "")), pic,
+                timeout=8, referer="https://book.douban.com/")
+        except Exception as e:
+            log_isbn("书名查封面 豆瓣封面下载失败：%s" % e)
+    return result
+
+
+def lookup_isbn_title(title, author=None):
+    """书名检索 → ISBN → 复用 ISBN 链路拿封面（豆瓣那条被封时兜底）。"""
+    url = "https://books.conanxin.com/api/search?q=" + urllib.parse.quote(title)
+    data = json.loads(fetch_text(url, timeout=8).decode("utf-8", "ignore"))
+    best, best_score = None, 0.0
+    for item in (data or {}).get("items", []):
+        score = title_similarity(title, item.get("title"))
+        if author_conflict(author, item.get("author")):
+            score *= 0.45
+        if score > best_score:
+            best, best_score = item, score
+    if not best or best_score < TITLE_MATCH_MIN:
+        return None
+    isbn = clean_isbn(best.get("isbn"))
+    if len(isbn) not in (10, 13):
+        return None
+    # 整条 ISBN 链路有 26 秒预算，这里只给 10 秒，别让批量补封面卡死
+    meta = call_with_timeout(lambda: get_isbn_meta(isbn), 10, "isbn by title")
+    if not meta or meta.get("error"):
+        # ISBN 链路没拿到封面也要把书名检索到的文字信息带回去
+        return {
+            "title": best.get("title") or title,
+            "author": best.get("author"),
+            "publisher": best.get("publisher"),
+            "year": best.get("year"),
+            "pages": best.get("pages"),
+            "isbn": isbn,
+            "summary": None,
+            "source": "book-id-search",
+            "cover_url": None,
+            "match_score": round(best_score, 3),
+        }
+    meta["source"] = "book-id-search+" + str(meta.get("source") or "isbn")
+    meta["match_score"] = round(best_score, 3)
+    return meta
+
+
+def lookup_cover_by_title(title, author=None, qkey=None, refresh=False):
+    """按书名查封面：缓存 → 豆瓣联想 → 书名检索+ISBN。任何异常都不抛给调用方。"""
+    title = clean_search_title(title)
+    if not title:
+        return None
+    qkey = qkey or (_cover_key(title + "|" + str(author or "")) + "|" + title)
+    if not refresh:
+        with DB_LOCK:
+            row = db.execute(
+                "SELECT data,fetched_at FROM title_cover_cache WHERE qkey=?", (qkey,)
+            ).fetchone()
+        if row:
+            try:
+                age = (datetime.now(timezone.utc) - datetime.fromisoformat(
+                    row["fetched_at"].replace("Z", "+00:00"))).total_seconds()
+            except Exception:
+                age = TITLE_CACHE_TTL + 1
+            if age < TITLE_CACHE_TTL:
+                d = json.loads(row["data"])
+                d["cached"] = True
+                return d
+
+    result = None
+    for name, fn in (("douban", lookup_douban_title), ("book-id-search", lookup_isbn_title)):
+        try:
+            result = fn(title, author)
+        except Exception as e:
+            log_isbn("书名查封面 %s 失败：%s" % (name, e))
+            result = None
+        if result and (result.get("cover_url") or result.get("title")):
+            break
+
+    if result and not result.get("cover_url") and not refresh:
+        # 没拿到封面的结果不写缓存，下次还能再试（豆瓣偶尔抖动）
+        return result
+    payload = json.dumps(result or {}, ensure_ascii=False)
+    with DB_LOCK:
+        db.execute(
+            "INSERT INTO title_cover_cache(qkey,data,fetched_at) VALUES(?,?,?) "
+            "ON CONFLICT(qkey) DO UPDATE SET data=excluded.data,fetched_at=excluded.fetched_at",
+            (qkey, payload, now_iso()),
+        )
+        db.commit()
+    return result
+
+
 def safe_path(filename):
     name = urllib.parse.unquote(filename)
     name = os.path.basename(name.replace("\\", "/"))
@@ -1211,10 +1546,12 @@ def extract_epub_meta(fp):
         return result, cover_bytes, cover_ext
 
 
-def enrich_book(book_id):
-    """用电子书文件自带的元数据补全书目，并把内嵌封面存到 COVER_DIR。
+def enrich_book(book_id, online=True, force=False):
+    """补全电子书封面与元数据。
 
-    只在字段为空时填充，不覆盖手工填写的内容。
+    优先读 EPUB 内嵌封面（最快、最准）；PDF/MOBI/TXT 等没有内嵌封面的，
+    用书名（必要时带作者）联网查。默认只填空白字段，不覆盖手工填写的内容；
+    force=True 时按用户主动要求重新同步，允许覆盖已有封面和信息。
     """
     with DB_LOCK:
         row = db.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
@@ -1222,65 +1559,109 @@ def enrich_book(book_id):
         return {"error": "book not found", "id": book_id}
 
     book = row_to_book(row)
-    filename = book.get("filename")
-    if not filename:
-        return {"error": "这本书没有关联文件，无法读取封面与信息", "id": book_id}
-
-    fp = safe_path(filename)
-    if not fp or not os.path.isfile(fp):
-        return {"error": "文件不存在：%s" % filename, "id": book_id}
-
-    ext = os.path.splitext(filename)[1].lower()
-    if ext != ".epub":
-        return {
-            "error": "目前只能从 EPUB 提取，%s 格式请手工填写" % (ext.lstrip(".").upper() or "该"),
-            "id": book_id,
-        }
-
-    try:
-        parsed, cover_bytes, cover_ext = extract_epub_meta(fp)
-    except Exception as e:
-        return {"error": "解析失败：%s" % e, "id": book_id}
-
     changes = {}
     updated = {}
-    stem = os.path.splitext(filename)[0]
-    for key in ENRICH_FIELDS:
-        value = parsed.get(key)
-        if not value:
-            continue
-        current = book.get(key)
-        current_text = str(current).strip() if current not in (None, "") else ""
-        # 标题如果只是从文件名抄来的占位符（如 1752564509550），允许换成文件里的真书名
-        placeholder_title = key == "title" and (
-            current_text == stem or re.fullmatch(r"[0-9\s._-]{6,}", current_text or "")
-        )
-        if current_text and not placeholder_title:
-            continue  # 已有内容，不覆盖
-        changes[key] = value
-        updated[key] = value
-
+    sources = []
     cover_url = book.get("cover_url")
-    if cover_bytes:
-        name = "%s.%s" % (re.sub(r"[^A-Za-z0-9_.-]", "_", book_id), cover_ext or "jpg")
-        with open(os.path.join(COVER_DIR, name), "wb") as f:
-            f.write(cover_bytes)
-        cover_url = "/api/covers/" + name
-        if cover_url != book.get("cover_url"):
-            changes["cover_url"] = cover_url
-            updated["cover_url"] = cover_url
+
+    # 第一步：文件内嵌的元数据与封面（目前只有 EPUB 有统一格式）
+    parsed = None
+    cover_bytes = cover_ext = None
+    filename = book.get("filename")
+    if filename:
+        fp = safe_path(filename)
+        if fp and os.path.isfile(fp) and os.path.splitext(filename)[1].lower() == ".epub":
+            try:
+                parsed, cover_bytes, cover_ext = extract_epub_meta(fp)
+            except Exception as e:
+                sources.append("EPUB 解析失败：%s" % e)
+        elif not fp or not os.path.isfile(fp):
+            sources.append("文件不存在：%s" % filename)
+
+    if parsed:
+        for key in ENRICH_FIELDS:
+            value = parsed.get(key)
+            if not value:
+                continue
+            current = book.get(key)
+            current_text = str(current).strip() if current not in (None, "") else ""
+            stem = os.path.splitext(filename)[0]
+            # 标题如果只是从文件名抄来的占位符（如 1752564509550），允许换成文件里的真书名
+            placeholder_title = key == "title" and (
+                current_text == stem or re.fullmatch(r"[0-9\s._-]{6,}", current_text or "")
+            )
+            if current_text and not placeholder_title and not force:
+                continue  # 已有内容，不覆盖
+            # 查到的和现有的一模一样就不写：否则「标题=文件名」的书每点一次
+            # 批量补封面都会重写同名标题，永远报「补全 N 本」
+            if str(value).strip() == current_text:
+                continue
+            changes[key] = value
+            updated[key] = value
+        sources.append("EPUB 内嵌信息")
+        if cover_bytes:
+            name = "%s.%s" % (re.sub(r"[^A-Za-z0-9_.-]", "_", book_id), cover_ext or "jpg")
+            with open(os.path.join(COVER_DIR, name), "wb") as f:
+                f.write(cover_bytes)
+            cover_url = "/api/covers/" + name
+            if cover_url != book.get("cover_url"):
+                changes["cover_url"] = cover_url
+                updated["cover_url"] = cover_url
+
+    # 第二步：没有封面时按书名联网查（PDF/mobi/txt 主要靠这一步）
+    if online and (force or not cover_url):
+        title = clean_search_title(book.get("title"), filename)
+        if title and not re.fullmatch(r"[0-9\s._-]+", title):
+            meta = lookup_cover_by_title(title, book.get("author"), refresh=force)
+            if meta and (meta.get("cover_url") or meta.get("title")):
+                for key in ENRICH_FIELDS:
+                    value = meta.get(key)
+                    if not value:
+                        continue
+                    current = book.get(key)
+                    current_text = str(current).strip() if current not in (None, "") else ""
+                    stem = os.path.splitext(filename or "")[0]
+                    placeholder_title = key == "title" and (
+                        current_text == stem or re.fullmatch(r"[0-9\s._-]{6,}", current_text or "")
+                    )
+                    if current_text and not placeholder_title and not force:
+                        continue
+                    if str(value).strip() == current_text:
+                        continue
+                    changes[key] = value
+                    updated[key] = value
+                # force 时网络封面优先；正常情况下只在还没有封面时写入
+                if meta.get("cover_url") and (force or not book.get("cover_url")):
+                    cover_url = meta["cover_url"]
+                    changes["cover_url"] = cover_url
+                    updated["cover_url"] = cover_url
+                src = SOURCE_NAMES.get(meta.get("source"), meta.get("source") or "网络")
+                sources.append("按书名查到 (%s)" % src)
+            else:
+                sources.append("按书名没查到匹配的封面")
+        else:
+            sources.append("书名是占位符，无法按书名查询")
+
+    ts = now_iso()
 
     if not changes:
+        # 没补到东西也记一笔，下次批量补封面时先跳过它，不再反复联网
+        with DB_LOCK:
+            db.execute(
+                "UPDATE books SET enrich_at=?, enrich_hit=0 WHERE id=?", (ts, book_id)
+            )
+            db.commit()
         return {
             "id": book_id,
             "updated": {},
             "cover_url": cover_url,
             "book": book,
-            "message": "文件里的信息与现有记录一致，没有需要补的字段",
+            "message": "；".join(sources) or "信息与现有记录一致，没有需要补的字段",
         }
 
-    ts = now_iso()
     changes["updated_at"] = ts
+    changes["enrich_at"] = ts
+    changes["enrich_hit"] = 1 if updated else 0
     with DB_LOCK:
         sets = ",".join(k + "=?" for k in changes)
         db.execute("UPDATE books SET " + sets + " WHERE id=?", list(changes.values()) + [book_id])
@@ -1292,7 +1673,16 @@ def enrich_book(book_id):
         "updated": updated,
         "cover_url": cover_url,
         "book": row_to_book(row),
+        "message": "；".join(sources),
     }
+
+
+SOURCE_NAMES = {
+    "openlibrary": "OpenLibrary",
+    "showapi": "showapi",
+    "douban": "豆瓣",
+    "book-id-search": "书库检索",
+}
 
 
 
@@ -1311,9 +1701,9 @@ def is_missing_meta(book):
 
 
 def enrich_many(mode="missing", limit=50):
-    """批量从 EPUB 里补封面与元数据。
+    """批量补封面与元数据：EPUB 读内嵌，其它格式按书名联网查。
 
-    只处理 epub（其它格式没有统一的元数据容器），默认跳过信息已经齐全的书。
+    默认跳过信息已经齐全的书；force 则把有文件的电子书都过一遍。
     """
     limit = max(1, min(int(limit or 50), 200))
     with DB_LOCK:
@@ -1321,11 +1711,29 @@ def enrich_many(mode="missing", limit=50):
             "SELECT * FROM books WHERE deleted=0 AND type='ebook' AND filename IS NOT NULL AND filename<>''"
         ).fetchall()
     books = [row_to_book(r) for r in rows]
+    skipped = 0
     if mode != "force":
-        books = [b for b in books if b.get("filename", "").lower().endswith(".epub")]
+        # 封面缺失的排前面，保证每轮优先补最需要的书
         books = [b for b in books if is_missing_meta(b)]
-    else:
-        books = [b for b in books if b.get("filename", "").lower().endswith(".epub")]
+        books.sort(key=lambda b: 0 if not b.get("cover_url") else 1)
+        # 7 天内试过、且当场没补到任何字段的书，这轮先跳过：
+        # 否则每点一次「批量补封面」都对着同样几本查不到的书反复联网。
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(
+            timespec="milliseconds"
+        ).replace("+00:00", "Z")
+
+        def retryable(b):
+            tried_at = b.get("enrich_at") or ""
+            if int(b.get("enrich_hit") or 0) == 1:
+                return True
+            return not (tried_at and tried_at > cutoff)
+
+        fresh = [b for b in books if retryable(b)]
+        skipped = len(books) - len(fresh)
+        books = fresh
+    # total 只算这轮真正要处理的书：跳过的书不该混进进度分母，
+    # 否则前端会显示「同步中 5/10」然后直接结束，看起来像少做了。
+    total_found = len(books)
 
     items = []
     updated = unchanged = failed = 0
@@ -1347,13 +1755,335 @@ def enrich_many(mode="missing", limit=50):
             unchanged += 1
     return {
         "scanned": min(len(books), limit),
-        "total": len(books),
+        "total": total_found,
         "remaining": max(0, len(books) - limit),
+        "skipped": skipped,
         "updated": updated,
         "unchanged": unchanged,
         "failed": failed,
         "items": items,
     }
+
+
+# ---- OPDS 目录（Kindle 越狱装 KOReader 后直接连书库） --------------------
+# OPDS 1.1 是阅读器通用的「书架协议」，KOReader 原生支持：填一个地址就能
+# 浏览书库、搜索、在线打开或下载电子书，不需要邮箱、数据线或外网账号。
+
+OPDS_NAV_CT = "application/atom+xml;profile=opds-catalog;kind=navigation"
+OPDS_ACQ_CT = "application/atom+xml;profile=opds-catalog;kind=acquisition"
+OPDS_SEARCH_CT = "application/opensearchdescription+xml"
+OPDS_MIME = {
+    ".epub": "application/epub+zip",
+    ".pdf": "application/pdf",
+    ".mobi": "application/x-mobipocket-ebook",
+    ".azw3": "application/x-mobipocket-ebook",
+    ".azw": "application/x-mobipocket-ebook",
+    ".txt": "text/plain",
+    ".djvu": "image/vnd.djvu",
+    ".fb2": "application/x-fb2",
+}
+
+
+def xesc(value):
+    """XML 文本/属性转义（html.escape 对 XML 同样适用）。"""
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def opds_link(rel, href, ctype=None, title=None, length=None):
+    attrs = 'rel="%s" href="%s"' % (xesc(rel), xesc(href))
+    if ctype:
+        attrs += ' type="%s"' % xesc(ctype)
+    if title:
+        attrs += ' title="%s"' % xesc(title)
+    if length:
+        attrs += ' length="%s"' % int(length)
+    return "<link %s/>" % attrs
+
+
+def opds_feed(title, feed_id, self_href, kind, entries, extra_links=None, opensearch=None):
+    ctype = OPDS_NAV_CT if kind == "navigation" else OPDS_ACQ_CT
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<feed xmlns="http://www.w3.org/2005/Atom" '
+        'xmlns:opds="http://opds-spec.org/2010/catalog" '
+        'xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">',
+        "<id>%s</id>" % xesc(feed_id),
+        "<title>%s</title>" % xesc(title),
+        "<updated>%s</updated>" % xesc(now_iso()),
+        "<author><name>我的书库</name></author>",
+        opds_link("self", self_href, ctype),
+        opds_link("start", "/opds", OPDS_NAV_CT, "书库首页"),
+    ]
+    if extra_links:
+        parts.extend(extra_links)
+    if opensearch:
+        parts.append(opds_link("search", "/opds/search.xml", OPDS_SEARCH_CT, "搜索书库"))
+    parts.extend(entries)
+    parts.append("</feed>")
+    return "".join(parts)
+
+
+def opds_nav_entry(title, href, uid=None, summary=None):
+    e = [
+        "<entry>",
+        "<id>%s</id>" % xesc(uid or href),
+        "<title>%s</title>" % xesc(title),
+        "<updated>%s</updated>" % xesc(now_iso()),
+    ]
+    if summary:
+        e.append("<summary>%s</summary>" % xesc(summary))
+    e.append(opds_link("subsection", href, OPDS_ACQ_CT))
+    e.append("</entry>")
+    return "".join(e)
+
+
+def opds_readable(book):
+    """只把真正有文件的电子书放进 OPDS，避免出现点了下载却 404 的书。"""
+    if book.get("deleted") or book.get("type") != "ebook":
+        return False
+    fn = book.get("filename")
+    return bool(fn) and bool(safe_path(fn)) and os.path.isfile(safe_path(fn))
+
+
+def opds_book_entry(book):
+    fn = book.get("filename") or ""
+    title = book.get("title") or os.path.splitext(os.path.basename(fn))[0] or "未命名"
+    author = (book.get("author") or "").strip() or "未知作者"
+    e = [
+        "<entry>",
+        "<id>%s</id>" % xesc("urn:booklib:" + str(book.get("id"))),
+        "<title>%s</title>" % xesc(title),
+        "<author><name>%s</name></author>" % xesc(author),
+        "<updated>%s</updated>" % xesc(book.get("updated_at") or now_iso()),
+    ]
+    summary = (book.get("summary") or book.get("note") or "").strip()
+    if summary:
+        e.append("<summary>%s</summary>" % xesc(summary[:1000]))
+    if book.get("publisher"):
+        e.append("<dc:publisher xmlns:dc=\"http://purl.org/dc/elements/1.1/\">%s</dc:publisher>"
+                 % xesc(book["publisher"]))
+    for tag in (book.get("tags") or []):
+        e.append('<category term="%s" label="%s"/>' % (xesc(tag), xesc(tag)))
+    cover = book.get("cover_url")
+    if cover:
+        href = cover if cover.startswith("/") else "/api/covers/" + cover
+        e.append(opds_link("http://opds-spec.org/image", href, "image/jpeg"))
+        e.append(opds_link("http://opds-spec.org/image/thumbnail", href, "image/jpeg"))
+    ext = os.path.splitext(fn)[1].lower()
+    e.append(opds_link(
+        "http://opds-spec.org/acquisition",
+        "/api/files/" + urllib.parse.quote(fn),
+        OPDS_MIME.get(ext, "application/octet-stream"),
+        "下载/在线阅读",
+        book.get("filesize"),
+    ))
+    e.append("</entry>")
+    return "".join(e)
+
+
+def opds_book_feed(title, self_href, books, page=1, per_page=50, total=None, extra_links=None):
+    page = max(1, int(page or 1))
+    per_page = max(1, min(int(per_page or 50), 200))
+    total = total if total is not None else len(books)
+    entries = [opds_book_entry(b) for b in books]
+    links = list(extra_links or [])
+    # OpenSearch 分页信息，KOReader 据此显示「下一页」
+    links.append('<opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">%d</opensearch:totalResults>' % total)
+    links.append('<opensearch:startIndex xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">%d</opensearch:startIndex>' % ((page - 1) * per_page + 1))
+    links.append('<opensearch:itemsPerPage xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">%d</opensearch:itemsPerPage>' % per_page)
+    def page_href(p):
+        sep = "&" if "?" in self_href else "?"
+        return "%s%spage=%d&per_page=%d" % (self_href, sep, p, per_page)
+    pages = max(1, (total + per_page - 1) // per_page)
+    if page > 1:
+        links.append(opds_link("previous", page_href(page - 1), OPDS_ACQ_CT, "上一页"))
+    if page < pages:
+        links.append(opds_link("next", page_href(page + 1), OPDS_ACQ_CT, "下一页"))
+    return opds_feed(title, self_href, self_href, "acquisition", entries, links, opensearch=True)
+
+
+def opds_query_books(where, args, order, page, per_page):
+    """按条件查电子书，同时返回总数（不含 deleted / 无文件）。"""
+    page = max(1, int(page or 1))
+    per_page = max(1, min(int(per_page or 50), 200))
+    where_sql = "deleted=0 AND type='ebook' AND filename IS NOT NULL AND filename<>''"
+    if where:
+        where_sql += " AND " + where
+    with DB_LOCK:
+        rows = db.execute("SELECT * FROM books WHERE " + where_sql + " ORDER BY " + order, args).fetchall()
+    books = [row_to_book(r) for r in rows]
+    # 文件被手工删掉的书直接跳过，避免 Kindle 点了下载 404
+    books = [b for b in books if opds_readable(b)]
+    total = len(books)
+    return books[(page - 1) * per_page:page * per_page], total
+
+
+CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def cn_number(text):
+    """简单中文数字解析（1-999），够用于「第三册」「全十二卷」。"""
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    if text == "十":
+        return 10
+    if "十" in text:
+        head, _, tail = text.partition("十")
+        tens = CN_DIGITS.get(head, 1) if head else 1
+        ones = CN_DIGITS.get(tail, 0) if tail else 0
+        return tens * 10 + ones
+    return CN_DIGITS.get(text)
+
+
+def volume_number(title):
+    """从书名里猜册号：第3册 / 第三卷 / 「3：」这种前缀编号。猜不到返回 None。"""
+    s = str(title or "")
+    m = re.search(r"第\s*([0-9]{1,3}|[一二三四五六七八九十]{1,3})\s*[册卷部集]", s)
+    if m:
+        return cn_number(m.group(1))
+    m = re.search(r"([0-9]{1,3})\s*[：:、]", s)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def volume_sort_key(title):
+    n = volume_number(title)
+    return (0, n, str(title or "")) if n else (1, 0, str(title or ""))
+
+
+def render_opds_root():
+    entries = [
+        opds_nav_entry("全部电子书", "/opds/books", "urn:booklib:opds:all", "按最近更新排序，可翻页、可搜索"),
+        opds_nav_entry("最近添加", "/opds/recent", "urn:booklib:opds:recent", "最新入库的电子书"),
+        opds_nav_entry("正在阅读", "/opds/reading", "urn:booklib:opds:reading", "有阅读进度的书"),
+        opds_nav_entry("按作者浏览", "/opds/authors", "urn:booklib:opds:authors"),
+        opds_nav_entry("按标签浏览", "/opds/tags", "urn:booklib:opds:tags"),
+        opds_nav_entry("按系列浏览", "/opds/series", "urn:booklib:opds:series", "同一套书收在一起"),
+    ]
+    return opds_feed("我的书库", "urn:booklib:opds", "/opds", "navigation", entries, opensearch=True)
+
+
+def render_opds_search_xml():
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">'
+        '<ShortName>搜索我的书库</ShortName>'
+        '<Description>按书名、作者、出版社或标签搜索电子书</Description>'
+        '<InputEncoding>UTF-8</InputEncoding>'
+        '<Url type="%s" template="/opds/search?q={searchTerms}"/>' % OPDS_ACQ_CT
+        + '</OpenSearchDescription>'
+    )
+
+
+def render_opds_group(kind):
+    """作者 / 标签 / 出版社导航页。"""
+    field = {"authors": "author", "tags": "tags", "publishers": "publishers"}.get(kind)
+    if not field:
+        return None
+    with DB_LOCK:
+        rows = db.execute(
+            "SELECT * FROM books WHERE deleted=0 AND type='ebook' AND filename IS NOT NULL AND filename<>''"
+        ).fetchall()
+    books = [row_to_book(r) for r in rows if opds_readable(row_to_book(r))]
+    counts = {}
+    for b in books:
+        values = b.get("tags") if field == "tags" else [b.get(field)]
+        for v in (values or []):
+            v = str(v).strip()
+            if v:
+                counts[v] = counts.get(v, 0) + 1
+    target = {"authors": "author", "tags": "tag", "publishers": "publisher"}[kind]
+    entries = [
+        opds_nav_entry("%s（%d）" % (name, n), "/opds/%s/%s" % (target, urllib.parse.quote(name)),
+                       "urn:booklib:opds:%s:%s" % (kind, name))
+        for name, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    return opds_feed("按%s浏览" % {"authors": "作者", "tags": "标签", "publishers": "出版社"}[kind],
+                     "urn:booklib:opds:" + kind, "/opds/" + kind, "navigation", entries)
+
+
+def render_opds(handler, path, query):
+    """路由分发：返回 (xml, content_type)，未知路径返回 None。"""
+    qparam = lambda k: (query.get(k) or [""])[0]
+    page, per = qparam("page") or 1, qparam("per_page") or 50
+    if path == "/opds":
+        return render_opds_root(), OPDS_NAV_CT
+    if path == "/opds/search.xml":
+        return render_opds_search_xml(), OPDS_SEARCH_CT
+    if path == "/opds/books":
+        books, total = opds_query_books("", [], "updated_at DESC", page, per)
+        return opds_book_feed("全部电子书", "/opds/books", books, page, per, total), OPDS_ACQ_CT
+    if path == "/opds/recent":
+        books, total = opds_query_books("", [], "created_at DESC", page, per)
+        return opds_book_feed("最近添加", "/opds/recent", books, page, per, total), OPDS_ACQ_CT
+    if path == "/opds/reading":
+        with DB_LOCK:
+            ids = [r["book_id"] for r in db.execute(
+                "SELECT book_id FROM progress WHERE percentage>0 ORDER BY updated_at DESC"
+            ).fetchall()]
+        books, total = opds_query_books("", [], "updated_at DESC", 1, 500)
+        order = {bid: i for i, bid in enumerate(ids)}
+        books = sorted([b for b in books if b["id"] in order], key=lambda b: order[b["id"]])
+        total = len(books)
+        subset = books[(int(page) - 1) * int(per):int(page) * int(per)]
+        return opds_book_feed("正在阅读", "/opds/reading", subset, page, per, total), OPDS_ACQ_CT
+    if path in ("/opds/authors", "/opds/tags", "/opds/publishers"):
+        return render_opds_group(path.rsplit("/", 1)[-1]), OPDS_NAV_CT
+    if path == "/opds/series":
+        with DB_LOCK:
+            rows = db.execute(
+                "SELECT series, COUNT(*) AS n FROM books WHERE deleted=0 AND type='ebook' "
+                "AND filename IS NOT NULL AND filename<>'' "
+                "AND series IS NOT NULL AND TRIM(series)<>'' "
+                "GROUP BY series ORDER BY n DESC, series"
+            ).fetchall()
+        entries = [
+            opds_nav_entry("%s（%d 本）" % (r["series"], r["n"]),
+                           "/opds/series/" + urllib.parse.quote(r["series"]),
+                           "urn:booklib:opds:series:" + r["series"])
+            for r in rows
+        ]
+        return opds_feed("按系列浏览", "urn:booklib:opds:series", "/opds/series",
+                         "navigation", entries), OPDS_NAV_CT
+    if path.startswith("/opds/series/"):
+        name = urllib.parse.unquote(path[len("/opds/series/"):])
+        with DB_LOCK:
+            rows = db.execute(
+                "SELECT * FROM books WHERE deleted=0 AND series=? ORDER BY updated_at DESC", (name,)
+            ).fetchall()
+        books = [row_to_book(r) for r in rows if opds_readable(row_to_book(r))]
+        books.sort(key=lambda b: volume_sort_key(b.get("title") or ""))
+        total = len(books)
+        subset = books[(int(page) - 1) * int(per):int(page) * int(per)]
+        return opds_book_feed("系列：%s" % name, path, subset, page, per, total), OPDS_ACQ_CT
+    if path == "/opds/search":
+        term = qparam("q").strip()
+        if not term:
+            return opds_book_feed("搜索", "/opds/search", [], page, per, 0), OPDS_ACQ_CT
+        like = "%" + term + "%"
+        books, total = opds_query_books(
+            "(title LIKE ? OR author LIKE ? OR publisher LIKE ? OR tags LIKE ? OR isbn LIKE ? OR filename LIKE ?)",
+            [like] * 6, "updated_at DESC", page, per,
+        )
+        return opds_book_feed("搜索：%s" % term,
+                              "/opds/search?q=" + urllib.parse.quote(term),
+                              books, page, per, total), OPDS_ACQ_CT
+    for prefix, field in (("/opds/author/", "author"), ("/opds/tag/", "tags"),
+                          ("/opds/publisher/", "publisher")):
+        if path.startswith(prefix):
+            value = urllib.parse.unquote(path[len(prefix):])
+            if field == "tags":
+                books, total = opds_query_books("tags LIKE ?", ["%\"%s\"%" % value],
+                                                "updated_at DESC", page, per)
+            else:
+                books, total = opds_query_books(field + "=?", [value],
+                                                "updated_at DESC", page, per)
+            return opds_book_feed("%s：%s" % ({"author": "作者", "tags": "标签", "publisher": "出版社"}[field], value),
+                                  path, books, page, per, total), OPDS_ACQ_CT
+    return None
 
 
 def send_json(handler, code, obj):
@@ -1392,6 +2122,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return send_json(self, 200, {"ok": True, "time": now_iso()})
 
+        # OPDS 目录：KOReader / 其他阅读器用这个地址连书库
+        if path == "/opds" or path.startswith("/opds/"):
+            result = render_opds(self, path, query)
+            if result:
+                xml, ctype = result
+                return self.send_xml(xml, ctype)
+
         if path == "/api/stats":
             return send_json(self, 200, compute_stats(attach_progress(active_books())))
 
@@ -1428,7 +2165,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/books/find", "/api/books/import",
                     "/api/recycle", "/api/recycle/restore", "/api/recycle/purge",
                     "/api/progress", "/api/isbn/{isbn}", "/api/search/title?q={书名}",
-                    "/api/files/{filename}", "/download"
+                    "/api/files/{filename}", "/api/series", "/api/books/batch/series",
+                    "/opds", "/opds/books", "/opds/search?q=", "/download"
                 ],
             })
 
@@ -1463,6 +2201,17 @@ class Handler(BaseHTTPRequestHandler):
             return send_json(self, 200, {
                 "books": attach_progress(deleted_books()),
                 "serverTime": now_iso(),
+            })
+
+        if path == "/api/series":
+            with DB_LOCK:
+                rows = db.execute(
+                    "SELECT series, COUNT(*) AS n FROM books "
+                    "WHERE deleted=0 AND series IS NOT NULL AND TRIM(series)<>'' "
+                    "GROUP BY series ORDER BY n DESC, series"
+                ).fetchall()
+            return send_json(self, 200, {
+                "series": [{"name": r["series"], "count": r["n"]} for r in rows],
             })
 
         if path == "/api/progress":
@@ -1523,6 +2272,16 @@ class Handler(BaseHTTPRequestHandler):
         body = content.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_xml(self, content, ctype=OPDS_NAV_CT):
+        body = content.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Cache-Control", "no-store")
@@ -1627,6 +2386,25 @@ class Handler(BaseHTTPRequestHandler):
                 row = db.execute("SELECT * FROM books WHERE id=?", (body.get("id"),)).fetchone()
             return send_json(self, 200, {"duplicate": False, "book": row_to_book(row)})
 
+        # 把多本书归到同一个系列（书架折叠成一个文件夹）；series 传空 = 移出系列
+        if path == "/api/books/batch/series":
+            body = self.read_json()
+            ids = body.get("ids") or []
+            if not isinstance(ids, list) or not ids:
+                return send_json(self, 400, {"error": "ids 不能为空"})
+            name = clean_series(body.get("series"))
+            ts = now_iso()
+            updated = 0
+            with DB_LOCK:
+                for bid in ids[:300]:
+                    cur = db.execute(
+                        "UPDATE books SET series=?, updated_at=? WHERE id=? AND deleted=0",
+                        (name, ts, str(bid)),
+                    )
+                    updated += cur.rowcount or 0
+                db.commit()
+            return send_json(self, 200, {"ok": True, "series": name, "updated": updated})
+
         if path == "/api/progress":
             body = self.read_json()
             items = body.get("items")
@@ -1679,7 +2457,8 @@ class Handler(BaseHTTPRequestHandler):
             bid = urllib.parse.unquote(path[len("/api/books/"):-len("/enrich")])
             if not bid:
                 return send_json(self, 400, {"error": "bad id"})
-            return send_json(self, 200, enrich_book(bid))
+            body = self.read_json()
+            return send_json(self, 200, enrich_book(bid, force=bool(body.get("force"))))
 
         if path.startswith("/api/upload/"):
             name = os.path.basename(urllib.parse.unquote(path[len("/api/upload/"):]))

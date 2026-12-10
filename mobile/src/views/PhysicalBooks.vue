@@ -1,17 +1,122 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { api } from '../api'
 import BookTile from '../components/BookTile.vue'
+import SeriesFolder from '../components/SeriesFolder.vue'
+import SeriesSheet from '../components/SeriesSheet.vue'
+import { buildSeries, detectSeries, missingVolumes } from '../series'
+import { showToast } from '../ui/toast'
+import { haptic } from '../haptics'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
   query: { type: String, default: '' },
   filtering: { type: Boolean, default: false }
 })
-const emit = defineEmits(['open', 'import'])
+const emit = defineEmits(['open', 'import', 'changed'])
 const list = computed(() => props.books.filter((b) => b.type === 'physical'))
 
 function subtitle(book) {
   return [book.author, book.publisher].filter(Boolean).join(' · ') || `ISBN ${book.isbn || '—'}`
+}
+
+// ---------- 系列（套装书折叠） ----------
+const activeSeries = ref('')
+const selecting = ref(false)
+const picked = ref([])
+const sheet = ref(null)
+
+const seriesNames = computed(() =>
+  [...new Set(list.value.map((b) => String(b.series || '').trim()).filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b, 'zh-Hans-CN')
+  )
+)
+const grouped = computed(() => buildSeries(list.value))
+const active = computed(() => grouped.value.groups.find((g) => g.name === activeSeries.value))
+const visible = computed(() =>
+  props.filtering ? list.value : active.value ? active.value.books : grouped.value.loose
+)
+const pickedSet = computed(() => new Set(picked.value))
+const isGroupPicked = (g) => g.books.every((b) => pickedSet.value.has(b.id))
+
+watch(
+  () => props.filtering,
+  (on) => {
+    if (on) activeSeries.value = ''
+  }
+)
+
+function startSelect() {
+  selecting.value = true
+  picked.value = []
+  activeSeries.value = ''
+  haptic(8)
+}
+function cancelSelect() {
+  selecting.value = false
+  picked.value = []
+}
+function togglePick(id) {
+  const i = picked.value.indexOf(id)
+  if (i >= 0) picked.value.splice(i, 1)
+  else picked.value.push(id)
+  haptic(6)
+}
+function onTile(book) {
+  if (selecting.value) return togglePick(book.id)
+  emit('open', book)
+}
+function onFolder(group) {
+  haptic(8)
+  if (selecting.value) {
+    const ids = group.books.map((b) => b.id)
+    const all = isGroupPicked(group)
+    picked.value = all
+      ? picked.value.filter((id) => !ids.includes(id))
+      : [...new Set([...picked.value, ...ids])]
+    return
+  }
+  activeSeries.value = group.name
+}
+function openAssign(ids, initial = '') {
+  if (!ids.length) return
+  sheet.value = { ids: [...ids], initial, title: initial ? '重命名系列' : '归入系列' }
+}
+async function doAssign(ids, name) {
+  sheet.value = null
+  try {
+    await api.assignSeries(ids, name)
+    showToast(name ? `已归入《${name}》` : '已移出系列')
+    haptic(10)
+    if (!name) activeSeries.value = ''
+    cancelSelect()
+    emit('changed')
+  } catch (e) {
+    showToast('操作失败：' + (e.message || '网络异常'))
+  }
+}
+async function detect() {
+  const groups = detectSeries(list.value).filter((g) => !seriesNames.value.includes(g.name))
+  if (!groups.length) return showToast('没发现明显的套装，可以点「归入系列」自己勾选')
+  let total = 0
+  for (const g of groups) {
+    const ok = window.confirm(
+      `《${g.name}》共 ${g.books.length} 本：\n${g.books.map((b) => '· ' + b.title).join('\n')}\n\n把这几本归成同一个系列？`
+    )
+    if (!ok) continue
+    try {
+      await api.assignSeries(g.books.map((b) => b.id), g.name)
+      total += g.books.length
+    } catch (e) {
+      /* 单组失败不影响其它组 */
+    }
+  }
+  if (total) {
+    showToast(`已归组 ${total} 本`)
+    emit('changed')
+  } else {
+    showToast('没有归组')
+  }
 }
 </script>
 
@@ -39,13 +144,64 @@ function subtitle(book) {
     </button>
   </div>
 
-  <div v-else class="book-grid">
-    <BookTile
-      v-for="book in list"
-      :key="book.id"
-      :book="book"
-      :meta="subtitle(book)"
-      @open="emit('open', book)"
-    />
-  </div>
+  <template v-else>
+    <div class="shelf-tools">
+      <template v-if="selecting">
+        <span class="shelf-picked">已选 {{ picked.length }} 本</span>
+        <button class="btn sm" :disabled="!picked.length" @click="openAssign(picked)">归入系列</button>
+        <button class="btn sm" :disabled="!picked.length" @click="doAssign(picked, '')">移出</button>
+        <button class="btn sm" @click="cancelSelect">取消</button>
+      </template>
+      <template v-else>
+        <button class="btn sm" @click="detect">自动识别套装</button>
+        <button class="btn sm" @click="startSelect">归入系列</button>
+      </template>
+    </div>
+
+    <div v-if="active && !filtering" class="series-head">
+      <button class="series-back" @click="activeSeries = ''">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+        全部
+      </button>
+      <div class="series-info">
+        <b>{{ active.name }}</b>
+        <span>{{ active.books.length }} 本{{ missingVolumes(active) ? ' · ' + missingVolumes(active) : '' }}</span>
+      </div>
+      <button class="btn sm" @click="openAssign(active.books.map((b) => b.id), active.name)">重命名</button>
+    </div>
+
+    <div class="book-grid">
+      <template v-if="!filtering && !active">
+        <SeriesFolder
+          v-for="g in grouped.groups"
+          :key="'s-' + g.name"
+          :group="g"
+          :selectable="selecting"
+          :selected="isGroupPicked(g)"
+          @open="onFolder"
+        />
+      </template>
+
+      <BookTile
+        v-for="book in visible"
+        :key="book.id"
+        :book="book"
+        :meta="subtitle(book)"
+        :selectable="selecting"
+        :selected="pickedSet.has(book.id)"
+        @open="onTile(book)"
+      />
+    </div>
+  </template>
+
+  <SeriesSheet
+    v-if="sheet"
+    :title="sheet.title"
+    :initial="sheet.initial"
+    :suggestions="seriesNames"
+    @submit="(name) => doAssign(sheet.ids, name)"
+    @close="sheet = null"
+  />
 </template>
