@@ -353,6 +353,8 @@ function clearSeriesState() {
 /** 上传中不允许关掉弹层，免得传到一半以为没反应 */
 function closeSheet() {
   if (upload.on) return
+  stopCountdown()
+  stopWaitTimer()
   emit('close')
 }
 
@@ -549,11 +551,6 @@ function onCoverPicked(event) {
 
 function removeCover() {
   form.cover_url = ''
-}
-
-function closeSheet() {
-  stopCountdown()
-  emit('close')
 }
 
 /** 表单 → 一条实体书记录；改信息时沿用原记录的 id、创建时间和状态 */
