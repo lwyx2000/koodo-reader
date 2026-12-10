@@ -9,6 +9,7 @@ import SeriesFolder from '../components/SeriesFolder.vue'
 import SeriesSheet from '../components/SeriesSheet.vue'
 import { buildSeries, detectSeries, missingVolumes } from '../series'
 import { showToast } from '../ui/toast'
+import { askConfirm } from '../ui/confirm'
 import { haptic } from '../haptics'
 
 const props = defineProps({
@@ -74,9 +75,12 @@ async function download(book) {
 /** 只删手机里的副本，服务器上的书和进度都不动 */
 async function removeLocal(book) {
   if (!cached.value[book.filename]) return
-  const ok = window.confirm(
-    `删除本机上的《${book.title}》？\n服务器上的文件不会删，下次打开会重新下载。`
-  )
+  const ok = await askConfirm({
+    title: '删除本机文件',
+    message: `删除本机上的《${book.title}》？\n服务器上的文件不会删，下次打开会重新下载。`,
+    okText: '删除',
+    danger: true
+  })
   if (!ok) return
   await removeCache(book.filename)
   cached.value = { ...cached.value, [book.filename]: false }
@@ -131,6 +135,36 @@ function onTile(book) {
   if (selecting.value) return togglePick(book.id)
   openBook(book)
 }
+
+/** 长按单本：系列内问「移出」，书架展示页问「移到某个系列」 */
+async function onLongPress(book) {
+  if (active.value && !props.filtering) {
+    const ok = await askConfirm({
+      title: '移出系列',
+      message: `把《${book.title}》从系列《${active.value.name}》中移出？\n移出后会回到书架的散书列表。`,
+      okText: '移出',
+      danger: true
+    })
+    if (!ok) return
+    try {
+      await api.assignSeries([book.id], '')
+      showToast('已移出系列')
+      haptic(10)
+      activeSeries.value = ''
+      emit('changed')
+    } catch (e) {
+      showToast('操作失败：' + (e.message || '网络异常'))
+    }
+    return
+  }
+  const ok = await askConfirm({
+    title: '移到系列',
+    message: `把《${book.title}》移入某个系列？\n确认后在弹窗里选一个系列，同一套书在书架上会折叠成文件夹。`,
+    okText: '选择系列'
+  })
+  if (!ok) return
+  sheet.value = { ids: [book.id], initial: String(book.series || ''), title: '选择系列' }
+}
 function onFolder(group) {
   haptic(8)
   if (selecting.value) {
@@ -165,9 +199,11 @@ async function detect() {
   if (!groups.length) return showToast('没发现明显的套装，可以点「归入系列」自己勾选')
   let total = 0
   for (const g of groups) {
-    const ok = window.confirm(
-      `《${g.name}》共 ${g.books.length} 本：\n${g.books.map((b) => '· ' + b.title).join('\n')}\n\n把这几本归成同一个系列？`
-    )
+    const ok = await askConfirm({
+      title: '归入系列',
+      message: `《${g.name}》共 ${g.books.length} 本：\n${g.books.map((b) => '· ' + b.title).join('\n')}\n\n把这几本归成同一个系列？`,
+      okText: '归组'
+    })
     if (!ok) continue
     try {
       await api.assignSeries(g.books.map((b) => b.id), g.name)
@@ -255,6 +291,7 @@ async function detect() {
         :selectable="selecting"
         :selected="pickedSet.has(book.id)"
         @open="onTile(book)"
+        @longpress="onLongPress(book)"
       >
         <template #action>
           <button

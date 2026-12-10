@@ -2,14 +2,17 @@ import React, { useState } from "react";
 import toast from "react-hot-toast";
 import type { ServerBook } from "../../services/libraryApi";
 import {
+  assignSeries,
   bookCoverUrl,
   bookFileUrl,
   deleteBook,
   enrichBook,
   formatSize,
+  listSeriesNames,
   saveBook,
 } from "../../services/libraryApi";
 import { coverLetter, progressText, isReadingBook } from "./hooks";
+import { SeriesDialog } from "./series";
 
 interface Props {
   book: ServerBook;
@@ -40,6 +43,9 @@ export default function BookDetail({
   const [syncing, setSyncing] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
   const [coverVersion, setCoverVersion] = useState(0);
+  /** 「添加到系列」弹窗：把当前这本书归入某个系列 */
+  const [seriesOpen, setSeriesOpen] = useState(false);
+  const [seriesNames, setSeriesNames] = useState<string[]>([]);
 
   const isPhysical = book.type === "physical";
   const reading = isReadingBook(book);
@@ -61,6 +67,7 @@ export default function BookDetail({
     );
   }
   fields.push({ label: "标签", value: (book.tags || []).join("、") });
+  fields.push({ label: "系列", value: book.series });
 
   const applyBook = (next: ServerBook) => {
     setBook(next);
@@ -111,6 +118,30 @@ export default function BookDetail({
     }
   };
 
+  /** 打开系列选择弹窗，顺带拉取已有系列名做建议 */
+  const openSeries = async () => {
+    try {
+      const res = await listSeriesNames();
+      setSeriesNames((res.series || []).map((s) => s.name).filter(Boolean));
+    } catch (e) {
+      setSeriesNames([]);
+    }
+    setSeriesOpen(true);
+  };
+
+  /** 把这本书归入所选系列（传空字符串即从系列移出） */
+  const doAssignSeries = async (name: string) => {
+    setSeriesOpen(false);
+    try {
+      await assignSeries([book.id], name);
+      applyBook({ ...book, series: name || undefined });
+      toast.success(name ? `已归入「${name}」` : "已移出系列");
+      onChanged();
+    } catch (e) {
+      toast.error("操作失败，请稍后重试");
+    }
+  };
+
   const handleDelete = async () => {
     const tip = `确定要从书库移除《${book.title}》吗？移除后可在回收站复原。`;
     if (!window.confirm(tip)) return;
@@ -125,6 +156,7 @@ export default function BookDetail({
   };
 
   return (
+    <>
     <div className="sj-mask" onClick={onClose}>
       <div
         className="sj-dialog sj-detail"
@@ -247,6 +279,9 @@ export default function BookDetail({
           <button className="sj-btn" onClick={() => onEdit(book)}>
             编辑
           </button>
+          <button className="sj-btn" onClick={openSeries} title="把这本书归入某个系列">
+            添加到系列
+          </button>
           <span className="sj-detail-spacer" />
           <button className="sj-btn danger" onClick={handleDelete}>
             移除
@@ -254,5 +289,16 @@ export default function BookDetail({
         </div>
       </div>
     </div>
+
+    {seriesOpen ? (
+      <SeriesDialog
+        title={book.series ? "调整系列" : "添加到系列"}
+        initial={book.series || ""}
+        suggestions={seriesNames}
+        onSubmit={doAssignSeries}
+        onClose={() => setSeriesOpen(false)}
+      />
+    ) : null}
+    </>
   );
 }

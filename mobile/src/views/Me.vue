@@ -9,6 +9,7 @@ import { theme, toggleTheme } from '../theme'
 import { SCAN_DELAY_OPTIONS, getScanDelay, setScanDelay } from '../scanPrefs'
 import { cacheSummary, clearAllCache } from '../reader/bookSource'
 import { clearCoverCache } from '../reader/coverSource'
+import { askConfirm } from '../ui/confirm'
 import brandLogo from '../assets/logo-shijuan.png'
 
 const props = defineProps({
@@ -206,7 +207,13 @@ async function enrichAllMeta() {
 }
 
 async function resetLocal() {
-  if (!confirm('清空本机缓存？\n\n会删除本机离线副本并重新从后端拉取，不会删除服务器上的书。')) return
+  const ok = await askConfirm({
+    title: '清空本机缓存',
+    message: '清空本机缓存？\n\n会删除本机离线副本并重新从后端拉取，不会删除服务器上的书。',
+    okText: '清空',
+    danger: true
+  })
+  if (!ok) return
   await clearLocalData()
   setBusy('本机缓存已清空，正在重新拉取…')
   emit('refresh')
@@ -214,7 +221,13 @@ async function resetLocal() {
 }
 
 async function clearBookCache() {
-  if (!confirm('清空已缓存的电子书文件与封面？\n\n下次打开时重新从服务器下载，不会影响书库记录。')) return
+  const ok = await askConfirm({
+    title: '清空阅读缓存',
+    message: '清空已缓存的电子书文件与封面？\n\n下次打开时重新从服务器下载，不会影响书库记录。',
+    okText: '清空',
+    danger: true
+  })
+  if (!ok) return
   await clearAllCache()
   await clearCoverCache()
   await refreshBookCache()

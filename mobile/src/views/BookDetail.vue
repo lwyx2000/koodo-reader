@@ -4,6 +4,7 @@ import { api } from '../api'
 import { saveBook, deleteBook } from '../db'
 import { effectiveStatus } from '../bookState'
 import { showToast } from '../ui/toast'
+import { askConfirm } from '../ui/confirm'
 import { useCoverSrc } from '../reader/coverSource'
 
 const props = defineProps({ book: { type: Object, required: true } })
@@ -57,8 +58,14 @@ function startRead() {
   emit('read', record)
 }
 
-function remove() {
-  if (!confirm('确定删除这本书？')) return
+async function remove() {
+  const ok = await askConfirm({
+    title: '删除这本书',
+    message: `确定删除《${form.title || '这本书'}》？书架和回收站里的记录都会移除。`,
+    okText: '删除',
+    danger: true
+  })
+  if (!ok) return
   deleteBook(form.id)
   emit('close')
 }

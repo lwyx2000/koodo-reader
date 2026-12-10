@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { BarcodeScanner, BarcodeFormat, LensFacing } from '@capacitor-mlkit/barcode-scanning'
 import { haptic } from './haptics'
+import { showInfo } from './ui/confirm'
 
 /** 扫码覆盖层点「手动录入」时返回的标记：让上层跳到手动录入表单，而不是弹 ISBN 数字框 */
 export const MANUAL_REQUEST = '__MANUAL_FORM__'
@@ -68,7 +69,7 @@ export async function scanIsbn() {
 
   const permission = await BarcodeScanner.requestPermissions()
   if (permission.camera !== 'granted') {
-    alert('需要相机权限才能扫码，请在系统设置中允许后重试')
+    showInfo('需要相机权限才能扫码，请在系统设置中允许后重试', '相机权限')
     return null
   }
 

@@ -3664,3 +3664,98 @@ html[data-theme="night"] .sum-recent-cover img {
   text-decoration: underline;
   padding: 0;
 }
+
+/* ---------- 主题化确认弹窗（替代浏览器原生 confirm / alert） ---------- */
+.dlg-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.dlg-card {
+  width: 100%;
+  max-width: 330px;
+  padding: 24px 22px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+
+.dlg-mark {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 14px;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dlg-mark.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.dlg-mark svg {
+  width: 26px;
+  height: 26px;
+}
+
+.dlg-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-strong);
+  letter-spacing: -0.01em;
+}
+
+.dlg-msg {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+  white-space: pre-line;
+  text-align: left;
+}
+
+.dlg-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.dlg-actions .btn {
+  flex: 1;
+  min-height: 40px;
+}
+
+.dlg-enter-active,
+.dlg-leave-active {
+  transition: opacity 0.18s var(--ease);
+}
+
+.dlg-enter-from,
+.dlg-leave-to {
+  opacity: 0;
+}
+
+.dlg-enter-active .dlg-card,
+.dlg-leave-active .dlg-card {
+  transition: transform 0.18s var(--ease);
+}
+
+.dlg-enter-from .dlg-card,
+.dlg-leave-to .dlg-card {
+  transform: translateY(10px) scale(0.97);
+}

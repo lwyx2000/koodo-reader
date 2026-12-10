@@ -8,6 +8,8 @@ import ImportSheet from './components/ImportSheet.vue'
 import FilterRow from './components/FilterRow.vue'
 import BookDetail from './views/BookDetail.vue'
 import SearchPage from './views/SearchPage.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
+import { showInfo } from './ui/confirm'
 import { allBooks, pendingCounts, saveBook } from './db'
 import brandLogo from './assets/logo-shijuan.png'
 import { bootstrap, syncNow } from './sync'
@@ -291,7 +293,7 @@ let progressPending = null
 
 function openReader(book) {
   if (!book || !book.filename) {
-    alert('这本书没有关联电子文件')
+    showInfo('这本书没有关联电子文件')
     return
   }
   haptic(8)
@@ -708,6 +710,8 @@ onBeforeUnmount(() => {
     />
 
     <Reader v-if="readerBook" :book="readerBook" @close="closeReader" @progress="onReaderProgress" />
+
+    <ConfirmDialog />
 
     <transition name="toast">
       <div v-if="toastText" class="top-toast" @click="hideToast">{{ toastText }}</div>
