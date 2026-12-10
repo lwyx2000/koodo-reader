@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { effectiveStatus } from '../bookState'
-import { api } from '../api'
+import CachedCover from '../components/CachedCover.vue'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -295,13 +295,9 @@ function checkBook(payload) {
       <h3>继续阅读</h3>
       <button v-for="book in continuing" :key="book.id" class="sum-continue" @click="emit('open', book)">
         <span class="sum-continue-cover">
-          <img
-            v-if="book.cover_url"
-            :src="api.coverUrl(book.cover_url)"
-            alt=""
-            @error="$event.target.style.display = 'none'"
-          />
-          <span v-else>{{ (book.title || '书').slice(0, 1) }}</span>
+          <CachedCover :url="book.cover_url">
+            <span>{{ (book.title || '书').slice(0, 1) }}</span>
+          </CachedCover>
         </span>
         <span class="sum-continue-main">
           <span class="sum-continue-title">{{ book.title }}</span>
@@ -336,13 +332,9 @@ function checkBook(payload) {
     <div v-if="!recent.length" class="muted">暂无藏书</div>
     <button v-for="book in recent" :key="book.id" class="sum-recent" @click="emit('open', book)">
       <span class="sum-recent-cover">
-        <img
-          v-if="book.cover_url"
-          :src="api.coverUrl(book.cover_url)"
-          alt=""
-          @error="$event.target.style.display = 'none'"
-        />
-        <span v-else>{{ (book.title || '书').slice(0, 1) }}</span>
+        <CachedCover :url="book.cover_url">
+          <span>{{ (book.title || '书').slice(0, 1) }}</span>
+        </CachedCover>
       </span>
       <span class="sum-recent-main">
         <span class="sum-recent-title">{{ book.title }}</span>

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { api } from '../api'
+import CachedCover from './CachedCover.vue'
 import { missingVolumes } from '../series'
 
 const props = defineProps({
@@ -27,14 +27,9 @@ function letter(title) {
       <span class="folder-sheet s2"></span>
       <span class="folder-sheet s1"></span>
       <span class="folder-front">
-        <img
-          v-if="first.cover_url"
-          class="tile-img"
-          :src="api.coverUrl(first.cover_url)"
-          alt=""
-          loading="lazy"
-        />
-        <span v-else class="tile-ph"><span>{{ letter(first.title) }}</span></span>
+        <CachedCover :url="first.cover_url" class="tile-img">
+          <span class="tile-ph"><span>{{ letter(first.title) }}</span></span>
+        </CachedCover>
         <b class="folder-count">{{ count }}</b>
       </span>
       <span v-if="selectable" class="pick-badge" :class="{ on: selected }">
