@@ -137,7 +137,7 @@ const coverSrc = useCoverSrc(() => props.book.cover_url)
     <div class="tile-title" :title="book.title">{{ book.title }}</div>
 
     <div class="tile-meta">
-      <span v-if="removed" class="tag tag-removed">书库已删 · 仅本地</span>
+      <span v-if="removed" class="tag tag-removed">远程已删</span>
       <span v-if="book.pendingUpload" class="tag">待上传</span>
       <span v-if="format" class="tag tag-fmt">{{ format }}</span>
       <span v-if="statusText" class="tag" :class="{ live: reading }">{{ statusText }}</span>

@@ -276,6 +276,36 @@ async function detect() {
     </div>
 
     <div class="book-grid">
+      <!-- 书库已删、本机仍留着下载副本：置顶显示，一眼能看到 -->
+      <template v-if="!filtering && !active && orphans.length">
+        <BookTile
+          v-for="book in orphans"
+          :key="'orphan-' + book.id"
+          :book="book"
+          :meta="subtitle(book)"
+          :format="formatTag(book.filename)"
+          :cached="true"
+          :removed="true"
+          @open="openBook(book)"
+        >
+          <template #action>
+            <button
+              class="tile-action is-cached"
+              aria-label="删除本机文件"
+              title="删除本机文件"
+              @click.stop="removeLocal(book)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 7h16" />
+                <path d="M9 7V5h6v2" />
+                <path d="M6 7l1 13h10l1-13" />
+                <path d="M10 11v5M14 11v5" />
+              </svg>
+            </button>
+          </template>
+        </BookTile>
+      </template>
+
       <template v-if="!filtering && !active">
         <SeriesFolder
           v-for="g in grouped.groups"
@@ -323,36 +353,6 @@ async function detect() {
           </button>
         </template>
       </BookTile>
-
-      <!-- 书库已删、本机仍留着下载副本：留在书架提示，不能归入系列 -->
-      <template v-if="!filtering && !active && orphans.length">
-        <BookTile
-          v-for="book in orphans"
-          :key="'orphan-' + book.id"
-          :book="book"
-          :meta="subtitle(book)"
-          :format="formatTag(book.filename)"
-          :cached="true"
-          :removed="true"
-          @open="openBook(book)"
-        >
-          <template #action>
-            <button
-              class="tile-action is-cached"
-              aria-label="删除本机文件"
-              title="删除本机文件"
-              @click.stop="removeLocal(book)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 7h16" />
-                <path d="M9 7V5h6v2" />
-                <path d="M6 7l1 13h10l1-13" />
-                <path d="M10 11v5M14 11v5" />
-              </svg>
-            </button>
-          </template>
-        </BookTile>
-      </template>
     </div>
   </template>
 
