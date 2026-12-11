@@ -3216,12 +3216,12 @@ html[data-theme="night"] .tag-cached {
 
 /* 系列标签：红色 */
 .tag-series {
-  background: rgba(198, 48, 48, 0.13);
-  color: #c03030;
+  background: rgba(43, 108, 176, 0.13);
+  color: #2b6cb0;
 }
 html[data-theme="night"] .tag-series {
-  background: rgba(255, 116, 116, 0.17);
-  color: #ff8a8a;
+  background: rgba(99, 165, 247, 0.17);
+  color: #82b6f5;
 }
 
 /* 书库已删、仅本地：红色警示角标 */

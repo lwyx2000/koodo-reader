@@ -8,6 +8,7 @@ import BookTile from '../components/BookTile.vue'
 import SeriesFolder from '../components/SeriesFolder.vue'
 import SeriesSheet from '../components/SeriesSheet.vue'
 import { buildSeries, detectSeries, missingVolumes } from '../series'
+import { purgeLocal } from '../db'
 import { showToast } from '../ui/toast'
 import { askConfirm } from '../ui/confirm'
 import { haptic } from '../haptics'
@@ -99,6 +100,26 @@ async function removeLocal(book) {
   cached.value = { ...cached.value, [book.filename]: false }
   haptic(8)
   showToast('已删除本机文件')
+}
+
+/** 远程已删的书长按：从本机彻底移除（缓存文件 + 本地记录），不动服务器 */
+async function onRemovedLongPress(book) {
+  const ok = await askConfirm({
+    title: '从本机移除',
+    message: `《${book.title}》在服务器上已被删除。\n要从本机彻底移除这本书（含下载副本）吗？`,
+    okText: '移除',
+    danger: true
+  })
+  if (!ok) return
+  try {
+    if (book.filename) await removeCache(book.filename)
+  } catch (e) {
+    /* 缓存可能已不存在，忽略 */
+  }
+  await purgeLocal(book.id)
+  haptic(10)
+  showToast('已从本机移除')
+  emit('changed')
 }
 
 // ---------- 系列（套装书折叠） ----------
@@ -294,6 +315,7 @@ async function detect() {
           :cached="!!cached[book.filename]"
           :removed="true"
           @open="openBook(book)"
+          @longpress="onRemovedLongPress(book)"
         >
           <template #action>
             <button

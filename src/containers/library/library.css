@@ -2108,12 +2108,12 @@ html.skin-night .sj-badge.fmt.epub {
 
 /* 系列徽标：红色 */
 .sj-badge.series {
-  background: rgba(198, 48, 48, 0.13);
-  color: #c03030;
+  background: rgba(43, 108, 176, 0.13);
+  color: #2b6cb0;
 }
 html.skin-night .sj-badge.series {
-  background: rgba(255, 116, 116, 0.17);
-  color: #ff8a8a;
+  background: rgba(99, 165, 247, 0.17);
+  color: #82b6f5;
 }
 
 /* 系列相关弹窗 */

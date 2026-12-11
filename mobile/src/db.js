@@ -40,6 +40,12 @@ export async function deleteBook(id) {
   await queue.setItem(id, { key: id, op: 'delete', book: { id } })
 }
 
+/** 仅从本机彻底移除一本书的记录（服务器已删的书，不需要往同步队列发删除） */
+export async function purgeLocal(id) {
+  await books.removeItem(id)
+  await queue.removeItem(id)
+}
+
 export async function pendingChanges() {
   const out = []
   await queue.iterate((value) => {
