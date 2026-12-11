@@ -2361,6 +2361,9 @@ class Handler(BaseHTTPRequestHandler):
             where, args = (["updated_at>?"], [since]) if since else (["1=1"], [])
             with DB_LOCK:
                 rows = db.execute("SELECT * FROM books WHERE " + " AND ".join(where) + " ORDER BY updated_at", args).fetchall()
+                # 服务器当前「有效书单」的全量 id（不受 since 增量限制）。
+                # App 用它做对比：本地有、但服务器书单里没有的书 = 已被服务器删除（含彻底删除/同名重导入的旧书）。
+                active_ids = [r["id"] for r in db.execute("SELECT id FROM books WHERE deleted=0").fetchall()]
                 # 墓碑（被彻底删除的书）：下发给 App，让它把本地仍有缓存副本的书标成「远程已删」。
                 # 用同一 since 做增量；首次同步（since 为空）下发全部，保证历史已删书也能显示角标。
                 if since:
@@ -2373,7 +2376,7 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT book_id, purged_at FROM tombstones ORDER BY purged_at"
                     ).fetchall()
             purged = [{"id": r["book_id"], "purged_at": r["purged_at"]} for r in tomb_rows]
-            return send_json(self, 200, {"applied": applied, "books": attach_progress([row_to_book(r) for r in rows]), "purged": purged, "serverTime": now_iso()})
+            return send_json(self, 200, {"applied": applied, "books": attach_progress([row_to_book(r) for r in rows]), "purged": purged, "activeIds": active_ids, "serverTime": now_iso()})
 
         # 入库前判重：App 扫码 / 导入文件都先问这里，避免同一本书重复入库。
         # 返回 duplicate=true 时带上已有的那条，客户端直接提示「书库里已经有这本」。

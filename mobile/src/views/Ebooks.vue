@@ -20,7 +20,11 @@ const props = defineProps({
   filtering: { type: Boolean, default: false }
 })
 const emit = defineEmits(['open', 'import', 'read', 'changed'])
-const list = computed(() => props.books.filter((b) => b.type === 'ebook'))
+// 服务器已删的书不进正常列表，也就不会出现在系列分组里——避免同名新旧两本同时显示。
+const removedIds = computed(() => new Set(props.deletedBooks.map((b) => String(b.id))))
+const list = computed(() =>
+  props.books.filter((b) => b.type === 'ebook' && !removedIds.value.has(String(b.id)))
+)
 
 // 已下载到本机（离线可读）的文件集合
 const cached = ref({})
@@ -34,13 +38,11 @@ async function refreshCached() {
 }
 watch([list, () => props.deletedBooks], refreshCached, { immediate: true })
 
-// 服务器已彻底删除、但本机还留着离线副本的书：置顶显示「远程已删」角标，不参与系列分组。
-// 排除已出现在正常列表里的书，避免同一本重复展示。
+// 服务器书单里已经没有、但本机还留着记录的书：置顶显示「远程已删」角标。
+// 以服务器对比为准，不依赖本地缓存是否还在（清过缓存也要能看到）。
 const visibleIds = computed(() => new Set(list.value.map((b) => b.id)))
 const orphans = computed(() =>
-  props.deletedBooks.filter(
-    (b) => b.filename && cached.value[b.filename] && !visibleIds.value.has(b.id)
-  )
+  props.deletedBooks.filter((b) => b.filename && !visibleIds.value.has(b.id))
 )
 
 function fmtSize(bytes) {
@@ -289,12 +291,13 @@ async function detect() {
           :book="book"
           :meta="subtitle(book)"
           :format="formatTag(book.filename)"
-          :cached="true"
+          :cached="!!cached[book.filename]"
           :removed="true"
           @open="openBook(book)"
         >
           <template #action>
             <button
+              v-if="cached[book.filename]"
               class="tile-action is-cached"
               aria-label="删除本机文件"
               title="删除本机文件"

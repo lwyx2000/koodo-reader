@@ -10,7 +10,7 @@ import BookDetail from './views/BookDetail.vue'
 import SearchPage from './views/SearchPage.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import { showInfo } from './ui/confirm'
-import { allBooks, pendingCounts, saveBook, allPurged } from './db'
+import { allBooks, pendingCounts, saveBook, allPurged, getServerIds } from './db'
 import brandLogo from './assets/logo-shijuan.png'
 import { bootstrap, syncNow } from './sync'
 import { api, getBase } from './api'
@@ -92,13 +92,22 @@ const tabs = [
 ]
 
 const activeBooks = computed(() => books.value.filter((b) => !b.deleted))
-// 服务器「彻底删除」的书 id（墓碑）——软删标记 deleted 在 purge 后就不在了，
-// 只能靠墓碑判断，否则本地留着离线副本的书永远显示不出角标。
+// 服务器「彻底删除」的书 id（墓碑）——软删标记 deleted 在 purge 后就不在了。
 const purgedIds = ref([])
-// 本地仍留着、但已被服务器彻底删除的电子书：交给书架置顶显示「远程已删」角标
-const deletedEbooks = computed(() =>
-  books.value.filter((b) => b.type === 'ebook' && purgedIds.value.includes(String(b.id)))
-)
+// 服务器当前有效书单 id 快照（null = 还没成功同步过，此时不判定，避免离线误伤）
+const serverIds = ref(null)
+// 本地仍留着、但服务器书单里已经没有的电子书：交给书架置顶显示「远程已删」角标。
+// 以服务器书单对比为准（覆盖彻底删除、同名重导入旧书等所有情况）；墓碑作补充。
+// 排除：待上传的新书（还没同步到服务器）、本机软删的书。
+const deletedEbooks = computed(() => {
+  const ids = serverIds.value
+  return books.value.filter((b) => {
+    if (b.type !== 'ebook' || b.deleted || b.pendingUpload) return false
+    const id = String(b.id)
+    if (ids && !ids.includes(id)) return true // 同步过、但服务器书单里没有
+    return purgedIds.value.includes(id) // 墓碑补充（旧服务端/历史数据）
+  })
+})
 const ebookCount = computed(() => activeBooks.value.filter((b) => b.type === 'ebook').length)
 const physicalCount = computed(() => activeBooks.value.filter((b) => b.type === 'physical').length)
 const totalCount = computed(() => activeBooks.value.length)
@@ -170,6 +179,7 @@ const updateNotes = computed(() => {
 async function reload() {
   books.value = await allBooks()
   purgedIds.value = await allPurged()
+  serverIds.value = await getServerIds()
   try {
     pendingLeft.value = (await pendingCounts()).changes
   } catch (e) {

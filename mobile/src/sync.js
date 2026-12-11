@@ -10,7 +10,8 @@ import {
   saveBook,
   pendingUploads,
   clearUpload,
-  addPurged
+  addPurged,
+  setServerIds
 } from './db'
 
 /** 后端是否可达（5s 超时，不抛错） */
@@ -58,6 +59,12 @@ export async function syncNow() {
   // 服务器彻底删除的书（墓碑）：记住 id，供书架把本地仍有缓存副本的书标成「远程已删」。
   if (Array.isArray(res.purged) && res.purged.length) {
     await addPurged(res.purged.map((p) => p.id || p.book_id).filter(Boolean))
+  }
+
+  // 服务器当前有效书单的全量快照：本地有、但这里没有的书 = 已被服务器删除。
+  // 只有同步成功才写入；兼容旧服务端（未下发 activeIds）时不覆盖已有判断。
+  if (Array.isArray(res.activeIds)) {
+    await setServerIds(res.activeIds)
   }
 
   const local = new Map((await allBooks()).map((b) => [b.id, b]))

@@ -91,6 +91,17 @@ export async function addPurged(ids) {
   await meta.setItem(PURGED_KEY, [...set])
 }
 
+// 服务器当前「有效书单」的全量 id 快照。首次同步成功后写入（可能是空数组），
+// 未同步过时为 null——App 据此判定哪些本地书已被服务器删除，避免离线时误伤。
+const SERVER_IDS_KEY = 'serverActiveIds'
+export async function getServerIds() {
+  const v = await meta.getItem(SERVER_IDS_KEY)
+  return Array.isArray(v) ? v : null
+}
+export async function setServerIds(ids) {
+  await meta.setItem(SERVER_IDS_KEY, (ids || []).map(String))
+}
+
 /** 待同步数量：本地变更队列 + 待上传文件 */
 export async function pendingCounts() {
   let changes = 0
