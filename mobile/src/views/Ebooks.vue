@@ -14,6 +14,8 @@ import { haptic } from '../haptics'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
+  /** 服务端已删除、本机还留着的电子书（用来提示"书库已删，仅本地"） */
+  deletedBooks: { type: Array, default: () => [] },
   query: { type: String, default: '' },
   filtering: { type: Boolean, default: false }
 })
@@ -24,13 +26,17 @@ const list = computed(() => props.books.filter((b) => b.type === 'ebook'))
 const cached = ref({})
 async function refreshCached() {
   const next = {}
-  for (const b of list.value) {
+  for (const b of [...list.value, ...props.deletedBooks]) {
     if (!b.filename) continue
     next[b.filename] = await isCached(b.filename)
   }
   cached.value = next
 }
-watch(list, refreshCached, { immediate: true })
+watch([list, () => props.deletedBooks], refreshCached, { immediate: true })
+
+// 服务端已删除、但本机还下载着的书：留在书架显示角标，不参与系列分组
+const orphans = computed(() => props.deletedBooks.filter((b) => b.filename && cached.value[b.filename]))
+const orphanIds = computed(() => new Set(orphans.value.map((b) => b.id)))
 
 function fmtSize(bytes) {
   const n = Number(bytes || 0)
@@ -222,7 +228,7 @@ async function detect() {
 </script>
 
 <template>
-  <div v-if="!list.length" class="empty">
+  <div v-if="!list.length && !orphans.length" class="empty">
     <div class="empty-icon">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
@@ -317,6 +323,36 @@ async function detect() {
           </button>
         </template>
       </BookTile>
+
+      <!-- 书库已删、本机仍留着下载副本：留在书架提示，不能归入系列 -->
+      <template v-if="!filtering && !active && orphans.length">
+        <BookTile
+          v-for="book in orphans"
+          :key="'orphan-' + book.id"
+          :book="book"
+          :meta="subtitle(book)"
+          :format="formatTag(book.filename)"
+          :cached="true"
+          :removed="true"
+          @open="openBook(book)"
+        >
+          <template #action>
+            <button
+              class="tile-action is-cached"
+              aria-label="删除本机文件"
+              title="删除本机文件"
+              @click.stop="removeLocal(book)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 7h16" />
+                <path d="M9 7V5h6v2" />
+                <path d="M6 7l1 13h10l1-13" />
+                <path d="M10 11v5M14 11v5" />
+              </svg>
+            </button>
+          </template>
+        </BookTile>
+      </template>
     </div>
   </template>
 

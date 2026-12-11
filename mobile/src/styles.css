@@ -3214,9 +3214,26 @@ html[data-theme="night"] .tag-cached {
   display: none;
 }
 
+/* 系列标签：红色 */
 .tag-series {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: rgba(198, 48, 48, 0.13);
+  color: #c03030;
+}
+html[data-theme="night"] .tag-series {
+  background: rgba(255, 116, 116, 0.17);
+  color: #ff8a8a;
+}
+
+/* 书库已删、仅本地：红色警示角标 */
+.tag-removed {
+  background: rgba(198, 48, 48, 0.14);
+  color: #b62b2b;
+  box-shadow: inset 0 0 0 1px rgba(198, 48, 48, 0.35);
+}
+html[data-theme="night"] .tag-removed {
+  background: rgba(255, 116, 116, 0.16);
+  color: #ff9a9a;
+  box-shadow: inset 0 0 0 1px rgba(255, 138, 138, 0.42);
 }
 
 /* 系列命名弹层 */

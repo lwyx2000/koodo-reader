@@ -92,6 +92,8 @@ const tabs = [
 ]
 
 const activeBooks = computed(() => books.value.filter((b) => !b.deleted))
+// 服务端已删除、但本机仍留着的电子书：交给书架单独显示角标，不进 series 分组
+const deletedEbooks = computed(() => books.value.filter((b) => b.deleted && b.type === 'ebook'))
 const ebookCount = computed(() => activeBooks.value.filter((b) => b.type === 'ebook').length)
 const physicalCount = computed(() => activeBooks.value.filter((b) => b.type === 'physical').length)
 const totalCount = computed(() => activeBooks.value.length)
@@ -640,6 +642,7 @@ onBeforeUnmount(() => {
         <Ebooks
           v-if="active === 'ebook'"
           :books="filteredBooks"
+          :deleted-books="deletedEbooks"
           :query="query"
           :filtering="filtering"
           @open="openBook"

@@ -2106,9 +2106,14 @@ html.skin-night .sj-badge.fmt.epub {
   margin-left: auto;
 }
 
+/* 系列徽标：红色 */
 .sj-badge.series {
-  background: var(--dr-accent-soft);
-  color: var(--dr-accent);
+  background: rgba(198, 48, 48, 0.13);
+  color: #c03030;
+}
+html.skin-night .sj-badge.series {
+  background: rgba(255, 116, 116, 0.17);
+  color: #ff8a8a;
 }
 
 /* 系列相关弹窗 */

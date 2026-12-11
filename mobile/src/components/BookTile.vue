@@ -12,6 +12,8 @@ const props = defineProps({
   format: { type: String, default: '' },
   /** 文件已缓存到本机，离线也能翻 */
   cached: { type: Boolean, default: false },
+  /** 服务端已删除，仅本机留存：显示红色角标提示 */
+  removed: { type: Boolean, default: false },
   /** 整理模式：显示勾选标记 */
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false }
@@ -135,6 +137,7 @@ const coverSrc = useCoverSrc(() => props.book.cover_url)
     <div class="tile-title" :title="book.title">{{ book.title }}</div>
 
     <div class="tile-meta">
+      <span v-if="removed" class="tag tag-removed">书库已删 · 仅本地</span>
       <span v-if="book.pendingUpload" class="tag">待上传</span>
       <span v-if="format" class="tag tag-fmt">{{ format }}</span>
       <span v-if="statusText" class="tag" :class="{ live: reading }">{{ statusText }}</span>

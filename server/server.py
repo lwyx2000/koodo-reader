@@ -2397,8 +2397,11 @@ class Handler(BaseHTTPRequestHandler):
             updated = 0
             with DB_LOCK:
                 for bid in ids[:300]:
+                    # 已删除的书（例如 PC 端删的、App 本地还留着缓存副本）也要能改系列：
+                    # 否则 App 上「移出系列」会静默失败——UPDATE 命中 0 行，
+                    # 接口却仍返回 ok，UI 误报成功。
                     cur = db.execute(
-                        "UPDATE books SET series=?, updated_at=? WHERE id=? AND deleted=0",
+                        "UPDATE books SET series=?, updated_at=? WHERE id=?",
                         (name, ts, str(bid)),
                     )
                     updated += cur.rowcount or 0
