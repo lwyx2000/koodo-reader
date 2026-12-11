@@ -2361,7 +2361,19 @@ class Handler(BaseHTTPRequestHandler):
             where, args = (["updated_at>?"], [since]) if since else (["1=1"], [])
             with DB_LOCK:
                 rows = db.execute("SELECT * FROM books WHERE " + " AND ".join(where) + " ORDER BY updated_at", args).fetchall()
-            return send_json(self, 200, {"applied": applied, "books": attach_progress([row_to_book(r) for r in rows]), "serverTime": now_iso()})
+                # 墓碑（被彻底删除的书）：下发给 App，让它把本地仍有缓存副本的书标成「远程已删」。
+                # 用同一 since 做增量；首次同步（since 为空）下发全部，保证历史已删书也能显示角标。
+                if since:
+                    tomb_rows = db.execute(
+                        "SELECT book_id, purged_at FROM tombstones WHERE purged_at>? ORDER BY purged_at",
+                        (since,),
+                    ).fetchall()
+                else:
+                    tomb_rows = db.execute(
+                        "SELECT book_id, purged_at FROM tombstones ORDER BY purged_at"
+                    ).fetchall()
+            purged = [{"id": r["book_id"], "purged_at": r["purged_at"]} for r in tomb_rows]
+            return send_json(self, 200, {"applied": applied, "books": attach_progress([row_to_book(r) for r in rows]), "purged": purged, "serverTime": now_iso()})
 
         # 入库前判重：App 扫码 / 导入文件都先问这里，避免同一本书重复入库。
         # 返回 duplicate=true 时带上已有的那条，客户端直接提示「书库里已经有这本」。

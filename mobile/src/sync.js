@@ -9,7 +9,8 @@ import {
   clearChange,
   saveBook,
   pendingUploads,
-  clearUpload
+  clearUpload,
+  addPurged
 } from './db'
 
 /** 后端是否可达（5s 超时，不抛错） */
@@ -52,6 +53,11 @@ export async function syncNow() {
       await clearChange(change.key)
       summary.pushed++
     }
+  }
+
+  // 服务器彻底删除的书（墓碑）：记住 id，供书架把本地仍有缓存副本的书标成「远程已删」。
+  if (Array.isArray(res.purged) && res.purged.length) {
+    await addPurged(res.purged.map((p) => p.id || p.book_id).filter(Boolean))
   }
 
   const local = new Map((await allBooks()).map((b) => [b.id, b]))

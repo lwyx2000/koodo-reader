@@ -10,7 +10,7 @@ import BookDetail from './views/BookDetail.vue'
 import SearchPage from './views/SearchPage.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import { showInfo } from './ui/confirm'
-import { allBooks, pendingCounts, saveBook } from './db'
+import { allBooks, pendingCounts, saveBook, allPurged } from './db'
 import brandLogo from './assets/logo-shijuan.png'
 import { bootstrap, syncNow } from './sync'
 import { api, getBase } from './api'
@@ -92,8 +92,13 @@ const tabs = [
 ]
 
 const activeBooks = computed(() => books.value.filter((b) => !b.deleted))
-// 服务端已删除、但本机仍留着的电子书：交给书架单独显示角标，不进 series 分组
-const deletedEbooks = computed(() => books.value.filter((b) => b.deleted && b.type === 'ebook'))
+// 服务器「彻底删除」的书 id（墓碑）——软删标记 deleted 在 purge 后就不在了，
+// 只能靠墓碑判断，否则本地留着离线副本的书永远显示不出角标。
+const purgedIds = ref([])
+// 本地仍留着、但已被服务器彻底删除的电子书：交给书架置顶显示「远程已删」角标
+const deletedEbooks = computed(() =>
+  books.value.filter((b) => b.type === 'ebook' && purgedIds.value.includes(String(b.id)))
+)
 const ebookCount = computed(() => activeBooks.value.filter((b) => b.type === 'ebook').length)
 const physicalCount = computed(() => activeBooks.value.filter((b) => b.type === 'physical').length)
 const totalCount = computed(() => activeBooks.value.length)
@@ -164,6 +169,7 @@ const updateNotes = computed(() => {
 
 async function reload() {
   books.value = await allBooks()
+  purgedIds.value = await allPurged()
   try {
     pendingLeft.value = (await pendingCounts()).changes
   } catch (e) {

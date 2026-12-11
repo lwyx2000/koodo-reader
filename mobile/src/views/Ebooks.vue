@@ -34,9 +34,14 @@ async function refreshCached() {
 }
 watch([list, () => props.deletedBooks], refreshCached, { immediate: true })
 
-// 服务端已删除、但本机还下载着的书：留在书架显示角标，不参与系列分组
-const orphans = computed(() => props.deletedBooks.filter((b) => b.filename && cached.value[b.filename]))
-const orphanIds = computed(() => new Set(orphans.value.map((b) => b.id)))
+// 服务器已彻底删除、但本机还留着离线副本的书：置顶显示「远程已删」角标，不参与系列分组。
+// 排除已出现在正常列表里的书，避免同一本重复展示。
+const visibleIds = computed(() => new Set(list.value.map((b) => b.id)))
+const orphans = computed(() =>
+  props.deletedBooks.filter(
+    (b) => b.filename && cached.value[b.filename] && !visibleIds.value.has(b.id)
+  )
+)
 
 function fmtSize(bytes) {
   const n = Number(bytes || 0)

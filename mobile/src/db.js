@@ -77,6 +77,20 @@ export async function setMeta(key, value) {
   await meta.setItem(key, value)
 }
 
+// 已被服务器「彻底删除」的书 id（墓碑）。本地若仍留着缓存副本，标成「远程已删」。
+const PURGED_KEY = 'purgedIds'
+export async function allPurged() {
+  const v = await meta.getItem(PURGED_KEY)
+  return Array.isArray(v) ? v : []
+}
+export async function addPurged(ids) {
+  if (!ids || !ids.length) return
+  const cur = await allPurged()
+  const set = new Set(cur)
+  for (const id of ids) set.add(String(id))
+  await meta.setItem(PURGED_KEY, [...set])
+}
+
 /** 待同步数量：本地变更队列 + 待上传文件 */
 export async function pendingCounts() {
   let changes = 0
