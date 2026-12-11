@@ -2558,53 +2558,29 @@ body.barcode-scanner-active .app {
   padding-bottom: 8px;
 }
 
+/* 顶部连接状态框：样式沿用汇总驾驶舱（成就页）的 gloss 卡片 */
 .me-hero {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 0 -16px 14px;
-  padding: 20px 16px;
-  background: linear-gradient(155deg, var(--hero-a) 0%, var(--hero-b) 100%);
-  border-bottom: 1px solid var(--line);
-}
-
-.me-logo {
-  width: 50px;
-  height: 50px;
-  border-radius: 14px;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+  min-height: 52px;
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid var(--gloss-edge);
+  background: linear-gradient(to bottom, var(--gloss-top) 0%, rgba(255, 255, 255, 0) 100%)
+      top left / 100% 52px no-repeat,
+    radial-gradient(90% 120% at 6% -18%, var(--gloss-core) 0%, rgba(255, 255, 255, 0) 62%),
+    radial-gradient(56% 120% at 90% -16%, var(--gloss-warm) 0%, rgba(248, 203, 146, 0) 72%),
+    linear-gradient(158deg, var(--gloss-a) 0%, var(--gloss-b) 100%);
+  box-shadow: inset 0 1px 0 var(--gloss-top), 0 10px 26px -18px var(--gloss-shadow);
   overflow: hidden;
-  background: linear-gradient(150deg, var(--accent) 0%, var(--accent-strong) 100%);
-  box-shadow: 0 8px 18px rgba(130, 67, 30, 0.24);
 }
 
-.me-logo img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: cover;
-}
-
-.me-hero-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.me-hero-text b {
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--ink-strong);
-}
-
-.me-hero-text span {
-  font-size: 12px;
-  color: var(--muted);
+.me-hero .conn-pill {
+  position: relative;
+  z-index: 1;
 }
 
 .conn-pill {
