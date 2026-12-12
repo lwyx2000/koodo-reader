@@ -285,8 +285,6 @@ async function detect() {
     <div class="shelf-tools">
       <template v-if="selecting">
         <span class="shelf-picked">已选 {{ picked.length }} 本</span>
-        <button class="btn sm primary" :disabled="!picked.length" @click="openManage">管理</button>
-        <button class="btn sm" @click="cancelSelect">取消</button>
       </template>
       <template v-else>
         <button class="btn sm" @click="detect">自动识别套装</button>
@@ -409,4 +407,20 @@ async function detect() {
     @delete="manageDelete"
     @close="manageOpen = false"
   />
+
+  <div v-if="selecting" class="selection-fab">
+    <button class="btn primary fab-btn" :disabled="!picked.length" @click="openManage">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 7h16M4 12h16M4 17h10" />
+        <circle cx="18" cy="17" r="2.4" />
+      </svg>
+      管理
+    </button>
+    <button class="btn fab-btn" @click="cancelSelect">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6 6 18" />
+      </svg>
+      取消
+    </button>
+  </div>
 </template>

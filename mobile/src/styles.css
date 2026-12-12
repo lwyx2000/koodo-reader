@@ -3144,6 +3144,38 @@ html[data-theme="night"] .tag-cached {
   color: var(--ink);
 }
 
+/* 多选时的悬浮操作按钮：钉在底栏上方，跟着视图走，不随内容滚动 */
+.selection-fab {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--navh, 62px) + 16px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.selection-fab .fab-btn {
+  width: 56px;
+  min-height: 56px;
+  padding: 6px 0;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 18px;
+  font-size: 12px;
+  box-shadow: 0 8px 20px rgba(31, 28, 23, 0.24);
+}
+
+.selection-fab .fab-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+.selection-fab .fab-btn:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+}
+
 .series-head {
   display: flex;
   align-items: center;
