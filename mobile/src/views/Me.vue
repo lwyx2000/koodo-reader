@@ -6,7 +6,10 @@ import { clearLocalData, pendingCounts } from '../db'
 import { ping } from '../sync'
 import { haptic } from '../haptics'
 import { theme, toggleTheme } from '../theme'
-import { SCAN_DELAY_OPTIONS, getScanDelay, setScanDelay } from '../scanPrefs'
+import {
+  SCAN_DELAY_OPTIONS, getScanDelay, setScanDelay,
+  NEXT_SCAN_DELAY_OPTIONS, getNextScanDelay, setNextScanDelay
+} from '../scanPrefs'
 import { cacheSummary, clearAllCache } from '../reader/bookSource'
 import { clearCoverCache } from '../reader/coverSource'
 import { askConfirm } from '../ui/confirm'
@@ -165,6 +168,18 @@ function pickScanDelay(seconds) {
   scanDelay.value = setScanDelay(seconds)
   haptic(6)
   flash(scanDelay.value > 0 ? `已设为 ${scanDelay.value} 秒后入库` : '已设为立即入库')
+}
+
+const nextDelay = ref(getNextScanDelay())
+const nextDelayLabel = computed(() =>
+  nextDelay.value > 0 ? `扫完 ${nextDelay.value} 秒后自动继续` : '手动点继续'
+)
+
+/** 点选「继续扫下一本」的等待秒数：0 为手动继续 */
+function pickNextDelay(seconds) {
+  nextDelay.value = setNextScanDelay(seconds)
+  haptic(6)
+  flash(nextDelay.value > 0 ? `已设为 ${nextDelay.value} 秒后自动继续` : '已设为手动继续')
 }
 
 function openPc() {
@@ -392,6 +407,29 @@ onMounted(async () => {
       </div>
       <p class="muted" style="margin: 10px 0 0">
         扫到条码后先停一下再自动入库，这段时间点「取消」就能放弃；后台同时在查书，不会多等。
+      </p>
+    </div>
+
+    <div class="me-card">
+      <div class="me-row">
+        <span>扫完一本后</span>
+        <span class="me-value">{{ nextDelayLabel }}</span>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="继续下一本等待时间">
+        <button
+          v-for="opt in NEXT_SCAN_DELAY_OPTIONS"
+          :key="opt"
+          class="seg-btn"
+          :class="{ on: nextDelay === opt }"
+          role="radio"
+          :aria-checked="nextDelay === opt"
+          @click="pickNextDelay(opt)"
+        >
+          {{ opt === 0 ? '手动' : opt + ' 秒' }}
+        </button>
+      </div>
+      <p class="muted" style="margin: 10px 0 0">
+        入库成功后自动倒计时扫下一本，连续录入不用每本都点「继续」。扫到重复的书只提示、不中断扫描，会一样继续。选「手动」则停在结果页，由你自己点继续。
       </p>
     </div>
 

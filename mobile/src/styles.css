@@ -1589,6 +1589,54 @@ label {
   font-size: 12.5px;
 }
 
+/* 扫到重复的提示卡片：只提醒、不中断扫描 */
+.scan-dup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin: 4px 0 10px;
+  border: 1px solid var(--danger, #c0392b);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft, #fdf1ed);
+}
+
+.scan-dup-mark {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--danger-soft, #fdf1ed);
+  color: var(--danger, #c0392b);
+}
+
+.scan-dup-mark svg {
+  width: 19px;
+  height: 19px;
+}
+
+.scan-dup-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.scan-dup-text b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--danger, #c0392b);
+}
+
+.scan-dup-text .muted {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .action-scan {
   border-color: rgba(157, 83, 39, 0.28) !important;
   background: rgba(157, 83, 39, 0.04) !important;

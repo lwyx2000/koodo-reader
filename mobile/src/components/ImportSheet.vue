@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { scanIsbn, MANUAL_REQUEST } from '../scanner'
-import { getScanDelay } from '../scanPrefs'
+import { getScanDelay, getNextScanDelay } from '../scanPrefs'
 import { api } from '../api'
 import { newId, saveBook, deleteBook, queueUpload } from '../db'
 import { matchSeries, suggestSeries } from '../series'
@@ -37,7 +37,7 @@ function stopCountdown() {
   nextCountdown.value = 0
 }
 
-function startCountdown(seconds = 5) {
+function startCountdown(seconds = getNextScanDelay()) {
   stopCountdown()
   nextCountdown.value = seconds
   nextTimer = setInterval(() => {
@@ -428,8 +428,7 @@ async function scan() {
       return
     }
     if (found.hit) {
-      message.value = dupMessage(found.hit)
-      step.value = 'menu'
+      handleDuplicate(found.hit)
       return
     }
 
@@ -450,8 +449,7 @@ async function scan() {
       attachSeries(record)
       const res = await persistBook(record)
       if (res.duplicate) {
-        message.value = dupMessage(res.book)
-        step.value = 'menu'
+        handleDuplicate(res.book)
         return
       }
       haptic(10)
@@ -605,8 +603,27 @@ function showSaved(book, tip) {
   message.value = tip || ''
   step.value = 'saved'
   emit('saved')
-  // 入库成功后自动倒计时进入下一本，连续扫码不用每次都点
-  startCountdown(5)
+  // 入库成功后自动倒计时进入下一本，秒数来自「我的 → 扫码入库」设置；0 表示手动继续
+  const delay = getNextScanDelay()
+  if (delay > 0) startCountdown(delay)
+}
+
+/**
+ * 扫到重复：只在弹层内提示，不跳回菜单、不中断连续扫码。
+ * 按「继续下一本」的设置自动倒计时再扫下一本；设为 0 时停在结果页由用户点继续。
+ */
+function handleDuplicate(book) {
+  message.value = dupMessage(book)
+  step.value = 'duplicate'
+  const delay = getNextScanDelay()
+  if (delay > 0) startCountdown(delay)
+}
+
+/** 停在结果页时点「停止扫码」：清掉倒计时回到菜单 */
+function stopAndMenu() {
+  stopCountdown()
+  message.value = ''
+  step.value = 'menu'
 }
 
 /** 入库成功后的「继续扫下一本」：不关弹层，直接再开扫码 */
@@ -823,7 +840,7 @@ onMounted(async () => {
     <div class="sheet">
       <div class="sheet-handle"></div>
       <div class="row" style="justify-content: space-between; align-items: center">
-        <h2>{{ step === 'menu' ? '导入图书' : step === 'pending' ? '确认入库' : step === 'saved' ? '已入库' : editing ? '修改信息' : '扫码结果' }}</h2>
+        <h2>{{ step === 'menu' ? '导入图书' : step === 'pending' ? '确认入库' : step === 'saved' ? '已入库' : step === 'duplicate' ? '重复未入库' : editing ? '修改信息' : '扫码结果' }}</h2>
         <button class="icon-btn" @click="closeSheet" aria-label="关闭" title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <path d="M18 6 6 18M6 6l12 12" />
@@ -966,6 +983,30 @@ onMounted(async () => {
         </div>
         <p v-if="nextCountdown > 0" class="scan-done-tip">{{ nextCountdown }} 秒后自动继续，点「修改」或「取消保存」可中止</p>
         <button class="btn danger scan-undo" :disabled="busy" @click="undo">取消保存为实体书</button>
+      </template>
+
+      <!-- 扫到重复：只提示，不跳出扫描；倒计时到点继续扫下一本 -->
+      <template v-else-if="step === 'duplicate'">
+        <div class="scan-dup">
+          <div class="scan-dup-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 9v4M12 17h.01" />
+              <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+            </svg>
+          </div>
+          <div class="scan-dup-text">
+            <b>这本书书库里已经有了</b>
+            <span class="muted">{{ message }}</span>
+          </div>
+        </div>
+        <p class="muted" style="margin: 12px 2px 0">重复的书不会入库，扫描没有中断，可以继续扫下一本。</p>
+        <div class="row" style="margin-top: 14px">
+          <button class="btn primary" style="flex: 1" :disabled="busy" @click="nextScan">
+            继续扫下一本<span v-if="nextCountdown > 0">（{{ nextCountdown }}s）</span>
+          </button>
+          <button class="btn" :disabled="busy" @click="stopAndMenu">停止扫码</button>
+        </div>
+        <p v-if="nextCountdown > 0" class="scan-done-tip">{{ nextCountdown }} 秒后自动继续，点「停止扫码」可中止</p>
       </template>
 
       <template v-else>
