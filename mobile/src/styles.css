@@ -1042,6 +1042,18 @@ html[data-theme="night"] .cover {
   line-height: 1.4;
 }
 
+/* 中文在 10px 下笔画会被压细，看着比 PDF/EPUB 这类大写徽标"瘦小"；
+   只给中文字标补一档字重和一点字距，尺寸仍与 PDF 徽标完全一致 */
+.tile-meta .tag:not(.tag-fmt) {
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+/* 拉丁格式徽标保持常规字重，避免反超中文 */
+.tile-meta .tag-fmt {
+  font-weight: 400;
+}
+
 .tile-meta .tag.live {
   font-weight: 600;
 }
