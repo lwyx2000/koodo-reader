@@ -7,11 +7,13 @@ import { FORMAT_LABEL, detectFormat, isReadable } from '../reader/formats'
 import BookTile from '../components/BookTile.vue'
 import SeriesFolder from '../components/SeriesFolder.vue'
 import SeriesSheet from '../components/SeriesSheet.vue'
+import ManageSheet from '../components/ManageSheet.vue'
 import { buildSeries, detectSeries, missingVolumes } from '../series'
 import { purgeLocal } from '../db'
 import { showToast } from '../ui/toast'
 import { askConfirm } from '../ui/confirm'
 import { haptic } from '../haptics'
+import { purgeBooksPermanently } from '../purge'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -127,6 +129,7 @@ const activeSeries = ref('')
 const selecting = ref(false)
 const picked = ref([])
 const sheet = ref(null)
+const manageOpen = ref(false)
 
 const seriesNames = computed(() =>
   [...new Set(list.value.map((b) => String(b.series || '').trim()).filter(Boolean))].sort(
@@ -170,34 +173,37 @@ function onTile(book) {
   openBook(book)
 }
 
-/** 长按单本：系列内问「移出」，书架展示页问「移到某个系列」 */
-async function onLongPress(book) {
-  if (active.value && !props.filtering) {
-    const ok = await askConfirm({
-      title: '移出系列',
-      message: `把《${book.title}》从系列《${active.value.name}》中移出？\n移出后会回到书架的散书列表。`,
-      okText: '移出',
-      danger: true
-    })
-    if (!ok) return
-    try {
-      await api.assignSeries([book.id], '')
-      showToast('已移出系列')
-      haptic(10)
-      activeSeries.value = ''
-      emit('changed')
-    } catch (e) {
-      showToast('操作失败：' + (e.message || '网络异常'))
-    }
-    return
-  }
-  const ok = await askConfirm({
-    title: '移到系列',
-    message: `把《${book.title}》移入某个系列？\n确认后在弹窗里选一个系列，同一套书在书架上会折叠成文件夹。`,
-    okText: '选择系列'
-  })
-  if (!ok) return
-  sheet.value = { ids: [book.id], initial: String(book.series || ''), title: '选择系列' }
+/** 长按单本：进入多选并选中这本，随后可在「管理」里归入系列或删除 */
+function onLongPress(book) {
+  if (!selecting.value) startSelect()
+  if (!pickedSet.value.has(book.id)) togglePick(book.id)
+}
+
+/** 点工具栏「管理」：打开管理弹窗 */
+function openManage() {
+  if (!picked.value.length) return
+  manageOpen.value = true
+  haptic(8)
+}
+
+/** 管理弹窗 → 归入系列 */
+function manageSeries() {
+  manageOpen.value = false
+  openAssign(picked.value)
+}
+
+/** 管理弹窗 → 移出系列 */
+async function manageRemove() {
+  manageOpen.value = false
+  await doAssign(picked.value, '')
+}
+
+/** 管理弹窗 → 彻底删除：删完退出多选 */
+async function manageDelete() {
+  manageOpen.value = false
+  const books = list.value.filter((b) => pickedSet.value.has(b.id))
+  const ok = await purgeBooksPermanently(books, () => emit('changed'))
+  if (ok) cancelSelect()
 }
 function onFolder(group) {
   haptic(8)
@@ -279,13 +285,12 @@ async function detect() {
     <div class="shelf-tools">
       <template v-if="selecting">
         <span class="shelf-picked">已选 {{ picked.length }} 本</span>
-        <button class="btn sm" :disabled="!picked.length" @click="openAssign(picked)">归入系列</button>
-        <button class="btn sm" :disabled="!picked.length" @click="doAssign(picked, '')">移出</button>
+        <button class="btn sm primary" :disabled="!picked.length" @click="openManage">管理</button>
         <button class="btn sm" @click="cancelSelect">取消</button>
       </template>
       <template v-else>
         <button class="btn sm" @click="detect">自动识别套装</button>
-        <button class="btn sm" @click="startSelect">归入系列</button>
+        <button class="btn sm" @click="startSelect">多选管理</button>
       </template>
     </div>
 
@@ -393,5 +398,15 @@ async function detect() {
     :suggestions="seriesNames"
     @submit="(name) => doAssign(sheet.ids, name)"
     @close="sheet = null"
+  />
+
+  <ManageSheet
+    v-if="manageOpen"
+    :count="picked.length"
+    :in-series="!!(active && !props.filtering)"
+    @series="manageSeries"
+    @remove="manageRemove"
+    @delete="manageDelete"
+    @close="manageOpen = false"
   />
 </template>

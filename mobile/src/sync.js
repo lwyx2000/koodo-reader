@@ -11,7 +11,9 @@ import {
   pendingUploads,
   clearUpload,
   addPurged,
-  setServerIds
+  setServerIds,
+  pendingPurges,
+  clearPurge
 } from './db'
 
 /** 后端是否可达（5s 超时，不抛错） */
@@ -44,6 +46,21 @@ export async function syncNow() {
     }
   }
 
+  // app 端发起的彻底删除：联网后先把队列里的书在服务端真正抹掉（不进回收站）。
+  // 成功后清掉待办并记墓碑；服务端墓碑会在下面 res.purged 里再次确认。
+  const purges = await pendingPurges()
+  if (purges.length) {
+    try {
+      await api.purgeBooks(purges)
+      await clearPurge(purges)
+      await addPurged(purges)
+    } catch (e) {
+      console.warn('purge queued books failed, retry later', e)
+    }
+  }
+  // 还没删成功的书：拉取阶段跳过，避免服务器还没 purge 时又把它们拉回书架。
+  const stillPurging = new Set(await pendingPurges())
+
   const changes = await pendingChanges()
   const since = await getMeta('lastSync', '')
   const res = await api.sync(changes, since)
@@ -70,6 +87,7 @@ export async function syncNow() {
   const local = new Map((await allBooks()).map((b) => [b.id, b]))
   const pendingIds = new Set(changes.map((c) => c.key))
   for (const book of res.books || []) {
+    if (stillPurging.has(String(book.id))) continue
     const mine = local.get(book.id)
     if (pendingIds.has(book.id)) continue
     if (mine && (mine.updated_at || '') > (book.updated_at || '')) continue

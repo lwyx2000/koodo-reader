@@ -124,6 +124,25 @@ export const api = {
     ),
   /** 撤销刚入库的书（服务端置 deleted） */
   removeBook: (id) => request('/api/books/' + encodeURIComponent(id), { method: 'DELETE' }, 8000),
+  /** 彻底删除一批书（不进回收站）：先逐本置 deleted，再 purge 抹掉记录与文件 */
+  purgeBooks: async (ids) => {
+    for (const id of ids || []) {
+      try {
+        await request('/api/books/' + encodeURIComponent(id), { method: 'DELETE' }, 8000)
+      } catch (e) {
+        /* 书可能已不在，继续下一本 */
+      }
+    }
+    return request(
+      '/api/recycle/purge',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids })
+      },
+      15000
+    )
+  },
   /** 从 EPUB 文件里补书名/作者/出版社/封面，只填空字段、不覆盖手填内容 */
   enrichBook: (id) =>
     request('/api/books/' + encodeURIComponent(id) + '/enrich', {}, 30000),

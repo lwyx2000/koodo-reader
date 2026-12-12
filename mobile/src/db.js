@@ -83,6 +83,26 @@ export async function setMeta(key, value) {
   await meta.setItem(key, value)
 }
 
+// 本地发起的「彻底删除」待办：这些 id 正在等服务器确认 purge。
+// 拉取时跳过它们，避免服务器还没删掉时把书又拉回来；purge 成功后清除。
+const PURGE_PENDING_KEY = 'purgePending'
+export async function pendingPurges() {
+  const v = await meta.getItem(PURGE_PENDING_KEY)
+  return Array.isArray(v) ? v : []
+}
+export async function queuePurge(ids) {
+  if (!ids || !ids.length) return
+  const set = new Set(await pendingPurges())
+  for (const id of ids) set.add(String(id))
+  await meta.setItem(PURGE_PENDING_KEY, [...set])
+}
+export async function clearPurge(ids) {
+  if (!ids || !ids.length) return
+  const remove = new Set(ids.map((id) => String(id)))
+  const cur = await pendingPurges()
+  await meta.setItem(PURGE_PENDING_KEY, cur.filter((id) => !remove.has(id)))
+}
+
 // 已被服务器「彻底删除」的书 id（墓碑）。本地若仍留着缓存副本，标成「远程已删」。
 const PURGED_KEY = 'purgedIds'
 export async function allPurged() {
