@@ -10,6 +10,7 @@ import { SCAN_DELAY_OPTIONS, getScanDelay, setScanDelay } from '../scanPrefs'
 import { cacheSummary, clearAllCache } from '../reader/bookSource'
 import { clearCoverCache } from '../reader/coverSource'
 import { askConfirm } from '../ui/confirm'
+import brandLogo from '../assets/logo-shijuan.png'
 
 const props = defineProps({
   books: { type: Array, default: () => [] },
@@ -268,6 +269,13 @@ onMounted(async () => {
     </transition>
 
     <section class="me-hero">
+      <div class="me-logo">
+        <img :src="brandLogo" alt="拾卷" />
+      </div>
+      <div class="me-hero-text">
+        <b>拾卷</b>
+        <span>v{{ APP_VERSION }} · build {{ APP_VERSION_CODE }}</span>
+      </div>
       <span class="conn-pill" :class="{ on: online }">{{ online ? '已连接' : '离线' }}</span>
     </section>
 
