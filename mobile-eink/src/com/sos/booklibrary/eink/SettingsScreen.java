@@ -323,7 +323,7 @@ final class SettingsScreen {
 
     private void buildAboutCard() {
         LinearLayout card = addCard("关于");
-        card.addView(Util.text(act, "拾卷电纸版 1.6.4", 16, Util.INK_STRONG, true));
+        card.addView(Util.text(act, "拾卷电纸版 1.6.5", 16, Util.INK_STRONG, true));
         TextView desc = Util.text(act,
                 "专为 Android 4.4 墨水屏设备（如 Leadpie X1）打造的原生简化版，界面沿用纸色 · 墨色 · 赭石。\n\n"
                         + "支持：书架与搜索、EPUB / TXT 阅读（含插图、目录、字号行距）、PDF 阅读（按页显示、左右滑翻页、跳页、墨水屏高对比增强、自动切边放大正文）、反色模式（白字黑底）、阅读进度与书库同步。\n\n"

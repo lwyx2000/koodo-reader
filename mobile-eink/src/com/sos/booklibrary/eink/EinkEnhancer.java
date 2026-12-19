@@ -14,10 +14,12 @@ final class EinkEnhancer {
 
     /**
      * 生成增强后的位图；src 不会被修改，调用方负责回收 src。
-     * 输出用 RGB_565 纯黑白（二值化后只需 1bit 信息，省一半内存）。
-     * invert=true 时输出白字黑底；autoCrop=true 时自动裁掉四周空白（切边放大）。
+     * 输出用 RGB_565 纯黑白（省一半内存）。
+     * invert=true 时输出白字黑底。
+     * cropRect 为全书统一切边比例 {left,top,right,bottom}（0~1，right/bottom 是"距右/下的留白比例"），
+     * 传 null 表示不切边。二值化用误差扩散抖动替代硬阈值+膨胀，边缘平滑无锯齿。
      */
-    static Bitmap enhanceForEink(Bitmap src, int mode, int boldLevel, boolean invert, boolean autoCrop) {
+    static Bitmap enhanceForEink(Bitmap src, int mode, boolean invert, float[] cropRect) {
         int w = src.getWidth(), h = src.getHeight(), n = w * h;
         int[] buf = new int[n];
         src.getPixels(buf, 0, w, 0, 0, w, h);
@@ -27,47 +29,93 @@ final class EinkEnhancer {
             applyAdaptive(buf, w, h);
         } else {
             int t = otsu(buf, n);
-            for (int i = 0; i < n; i++) buf[i] = buf[i] >= t ? 255 : 0;
+            dither(buf, w, h, t); // 误差扩散：纯黑白，但边缘视觉平滑
         }
-        if (boldLevel > 0) dilate(buf, w, h, boldLevel);
 
-        int left = 0, top = 0, right = w - 1, bottom = h - 1;
-        if (autoCrop) {
-            int[] b = findContentBounds(buf, w, h, 0);
-            if (b != null) { left = b[0]; top = b[1]; right = b[2]; bottom = b[3]; }
-        }
+        int[] box = resolveBox(cropRect, w, h);
+        int left = box[0], top = box[1], right = box[2], bottom = box[3];
         int cw = right - left + 1, ch = bottom - top + 1;
         int black = invert ? 0xFFFFFFFF : 0xFF000000;
         int white = invert ? 0xFF000000 : 0xFFFFFFFF;
         Bitmap out = Bitmap.createBitmap(cw, ch, Bitmap.Config.RGB_565);
-        if (left == 0 && top == 0 && cw == w && ch == h) {
-            for (int i = 0; i < n; i++) buf[i] = buf[i] == 0 ? black : white;
-            out.setPixels(buf, 0, w, 0, 0, w, h);
-        } else {
-            int[] px = new int[cw * ch];
-            for (int y = 0; y < ch; y++) {
-                int s = (top + y) * w + left, d = y * cw;
-                for (int x = 0; x < cw; x++) px[d + x] = buf[s + x] == 0 ? black : white;
-            }
-            out.setPixels(px, 0, cw, 0, 0, cw, ch);
+        int[] px = new int[cw * ch];
+        for (int y = 0; y < ch; y++) {
+            int s = (top + y) * w + left, d = y * cw;
+            for (int x = 0; x < cw; x++) px[d + x] = buf[s + x] < 128 ? black : white;
         }
+        out.setPixels(px, 0, cw, 0, 0, cw, ch);
         return out;
     }
 
+    /** 把统一切边比例换算成像素框；cropRect=null 返回整页。 */
+    private static int[] resolveBox(float[] cropRect, int w, int h) {
+        if (cropRect == null || cropRect.length < 4) return new int[]{0, 0, w - 1, h - 1};
+        int left = clamp(Math.round(cropRect[0] * w), 0, w - 1);
+        int top = clamp(Math.round(cropRect[1] * h), 0, h - 1);
+        int right = clamp(w - 1 - Math.round(cropRect[2] * w), left + 1, w - 1);
+        int bottom = clamp(h - 1 - Math.round(cropRect[3] * h), top + 1, h - 1);
+        return new int[]{left, top, right, bottom};
+    }
+
+    private static int clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+    private static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+
     /**
-     * 普通模式（未二值化）的切边：灰度扫描找内容边界，保留原灰度像素裁剪。
-     * 检测失败（内容太小）时返回 src 本身，调用方不要误回收。
+     * Floyd-Steinberg 误差扩散抖动：把灰度量化成纯黑/白，同时把量化误差传给邻像素，
+     * 边缘区域形成黑白点阵，视觉上平滑无硬锯齿——电子纸/打印的标准抗锯齿做法。
      */
-    static Bitmap cropForPlain(Bitmap src) {
+    private static void dither(int[] g, int w, int h, int t) {
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                int i = row + x;
+                int old = g[i];
+                if (old >= 250) continue; // 纯白背景保持干净，不扩散噪点
+                int nv = old >= t ? 255 : 0;
+                g[i] = nv;
+                int e = old - nv;
+                if (x + 1 < w) g[i + 1] = clamp255(g[i + 1] + (e * 7) / 16);
+                if (y + 1 < h) {
+                    int nx = i + w;
+                    if (x > 0) g[nx - 1] = clamp255(g[nx - 1] + (e * 3) / 16);
+                    g[nx] = clamp255(g[nx] + (e * 5) / 16);
+                    if (x + 1 < w) g[nx + 1] = clamp255(g[nx + 1] + e / 16);
+                }
+            }
+        }
+    }
+
+    /**
+     * 采样单页，返回归一化内容边界 {左留白%, 上留白%, 右留白%, 下留白%}（0~1）。
+     * 供全书统一切边基准统计用；检测不可靠返回 null。
+     */
+    static float[] sampleBounds(Bitmap src) {
         int w = src.getWidth(), h = src.getHeight(), n = w * h;
+        int[] g = new int[n];
+        src.getPixels(g, 0, w, 0, 0, w, h);
+        for (int i = 0; i < n; i++) g[i] = luminance(g[i]);
+        int[] b = findContentBounds(g, w, h, 1);
+        if (b == null) return null;
+        return new float[]{
+                b[0] / (float) w,
+                b[1] / (float) h,
+                (w - 1 - b[2]) / (float) w,
+                (h - 1 - b[3]) / (float) h
+        };
+    }
+
+    /**
+     * 普通模式（未二值化）按统一框切边，保留原灰度像素。
+     * cropRect=null 时返回 src 本身，调用方不要误回收。
+     */
+    static Bitmap cropForPlain(Bitmap src, float[] cropRect) {
+        if (cropRect == null) return src;
+        int w = src.getWidth(), h = src.getHeight(), n = w * h;
+        int[] box = resolveBox(cropRect, w, h);
+        int left = box[0], top = box[1], right = box[2], bottom = box[3];
+        int cw = right - left + 1, ch = bottom - top + 1;
         int[] buf = new int[n];
         src.getPixels(buf, 0, w, 0, 0, w, h);
-        int[] gray = new int[n];
-        for (int i = 0; i < n; i++) gray[i] = luminance(buf[i]);
-        int[] b = findContentBounds(gray, w, h, 1);
-        if (b == null) return src;
-        int left = b[0], top = b[1], right = b[2], bottom = b[3];
-        int cw = right - left + 1, ch = bottom - top + 1;
         Bitmap out = Bitmap.createBitmap(cw, ch, Bitmap.Config.RGB_565);
         int[] px = new int[cw * ch];
         for (int y = 0; y < ch; y++) {

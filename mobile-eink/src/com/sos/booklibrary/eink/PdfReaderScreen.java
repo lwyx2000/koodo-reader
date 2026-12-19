@@ -59,6 +59,9 @@ final class PdfReaderScreen extends FrameLayout {
     private boolean rendering = false;
     private int renderW = 0, renderH = 0;
     private boolean pageNeedsInvert = false; // 当前页位图未内建反色、需 onDraw 用 ColorMatrix 反转
+    // 全书统一切边框 {左,上,右,下 留白比例}；采样多页取中位数，避免个别大图页把边界撑大
+    private volatile float[] cropRect = null;
+    private boolean cropComputed = false;
 
     private final int sidePad;
     private final int topPad;
@@ -207,6 +210,7 @@ final class PdfReaderScreen extends FrameLayout {
                             pageCount = n;
                             state = ST_READY;
                             pageView.invalidate();
+                            computeGlobalCrop();   // 后台采样全书，算统一切边基准
                             resolveStart();
                         }
                     });
@@ -222,6 +226,69 @@ final class PdfReaderScreen extends FrameLayout {
                 }
             }
         });
+    }
+
+    /**
+     * 后台采样全书若干页，统计"大多数页面文字范围"作为统一切边基准。
+     * 取各页边界的中位数——个别含大图的页边界异常大，中位数不受其影响。
+     * 采样用小尺寸位图、页索引均匀分布，避免只采样到开头几页。
+     */
+    private void computeGlobalCrop() {
+        WORKER.execute(new Runnable() {
+            public void run() {
+                if (destroyed || core == null || doc == null || pageCount <= 0) return;
+                final int SAMPLE = 12;
+                int count = Math.min(SAMPLE, pageCount);
+                float[] lefts = new float[count], tops = new float[count],
+                        rights = new float[count], bottoms = new float[count];
+                int ok = 0;
+                for (int k = 0; k < count; k++) {
+                    if (destroyed) return;
+                    int idx = count == 1 ? 0 : Math.round(k * (pageCount - 1) / (float) (count - 1));
+                    Bitmap small = null;
+                    try {
+                        Size sz = core.getPageSize(doc, idx);
+                        int sw = 360;
+                        int sh = Math.max(1, Math.round(sw * (float) sz.getHeight() / sz.getWidth()));
+                        if (sh > 640) { sh = 640; sw = Math.max(1, Math.round(sh * (float) sz.getWidth() / sz.getHeight())); }
+                        small = Bitmap.createBitmap(sw, sh, Bitmap.Config.RGB_565);
+                        core.openPage(doc, idx);
+                        core.renderPageBitmap(doc, small, idx, 0, 0, sw, sh);
+                        float[] b = EinkEnhancer.sampleBounds(small);
+                        if (b != null) {
+                            lefts[ok] = b[0]; tops[ok] = b[1]; rights[ok] = b[2]; bottoms[ok] = b[3];
+                            ok++;
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (small != null) small.recycle();
+                    }
+                }
+                if (destroyed || ok == 0) return;
+                float[] med = new float[]{
+                        median(lefts, ok), median(tops, ok), median(rights, ok), median(bottoms, ok)
+                };
+                // 统一框再四周各放宽 1%，避免个别页文字比中位数略宽被切到
+                for (int i = 0; i < 4; i++) med[i] = Math.max(0f, med[i] - 0.01f);
+                final float[] result = med;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (destroyed) return;
+                        cropRect = result;
+                        cropComputed = true;
+                        renderCurrentPage(); // 用统一基准重渲染当前页
+                    }
+                });
+            }
+        });
+    }
+
+    private static float median(float[] arr, int len) {
+        float[] c = new float[len];
+        System.arraycopy(arr, 0, c, 0, len);
+        java.util.Arrays.sort(c);
+        if ((len & 1) == 1) return c[len / 2];
+        return (c[len / 2 - 1] + c[len / 2]) / 2f;
     }
 
     /** 起点：优先本地进度里的页码，其次服务端进度（einkpdf:页 或 百分比折算） */
@@ -277,7 +344,8 @@ final class PdfReaderScreen extends FrameLayout {
                     float baseScale = Math.min((float) availW / size.getWidth(), (float) availH / size.getHeight());
                     boolean hc = Prefs.pdfHighContrast(act);
                     boolean invert = Prefs.nightMode(act);
-                    boolean crop = Prefs.pdfAutoCrop(act);
+                    // 切边只在开关打开、且全书基准已算好时才用；否则整页显示
+                    float[] crop = (Prefs.pdfAutoCrop(act) && cropComputed) ? cropRect : null;
                     // 关键：renderPageBitmap 依赖 mNativePagesPtr 里已有该页指针，
                     // 必须先把页面加载进 native 层，否则 ptr.longValue() 抛 NPE，
                     // 库内部吞掉异常只打 "mContext may be null"，页面就一直出不来。
@@ -318,8 +386,8 @@ final class PdfReaderScreen extends FrameLayout {
         });
     }
 
-    /** 渲染单页到 holder[0]。高对比走 ARGB_8888+二值化，OOM 自动降级；needInvert 表示需 onDraw 反色。 */
-    private void renderPageInto(Size size, float baseScale, int idx, boolean hc, boolean invert, boolean crop,
+    /** 渲染单页到 holder[0]。高对比走 ARGB_8888+抖动二值化，OOM 自动降级；needInvert 表示需 onDraw 反色。 */
+    private void renderPageInto(Size size, float baseScale, int idx, boolean hc, boolean invert, float[] crop,
                                 Bitmap[] holder, boolean[] needInvert) {
         if (hc) {
             float scale = baseScale * 1.6f;
@@ -335,7 +403,7 @@ final class PdfReaderScreen extends FrameLayout {
             try {
                 raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 core.renderPageBitmap(doc, raw, idx, 0, 0, w, h, true);
-                holder[0] = EinkEnhancer.enhanceForEink(raw, EinkEnhancer.MODE_OTSU, 1, invert, crop);
+                holder[0] = EinkEnhancer.enhanceForEink(raw, EinkEnhancer.MODE_OTSU, invert, crop);
                 needInvert[0] = false; // 反色已烘焙进位图
             } catch (OutOfMemoryError oom) {
                 if (raw != null) { try { raw.recycle(); } catch (Exception e) { /* ignore */ } raw = null; }
@@ -350,16 +418,16 @@ final class PdfReaderScreen extends FrameLayout {
         }
     }
 
-    /** 普通渲染：RGB_565，最长边 1600；可选切边。 */
-    private Bitmap renderPlain(Size size, float baseScale, int idx, boolean crop) {
+    /** 普通渲染：RGB_565，最长边 1600；按统一框切边。 */
+    private Bitmap renderPlain(Size size, float baseScale, int idx, float[] crop) {
         int w = Math.max(1, Math.round(size.getWidth() * baseScale));
         int h = Math.max(1, Math.round(size.getHeight() * baseScale));
         if (w > 1600) { h = (int) ((long) h * 1600 / w); w = 1600; }
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
         core.renderPageBitmap(doc, b, idx, 0, 0, w, h);
-        if (crop) {
-            Bitmap cropped = EinkEnhancer.cropForPlain(b);
-            if (cropped != b) b.recycle(); // 检测失败时返回原图，不能回收
+        if (crop != null) {
+            Bitmap cropped = EinkEnhancer.cropForPlain(b, crop);
+            if (cropped != b) b.recycle();
             return cropped;
         }
         return b;
@@ -482,8 +550,10 @@ final class PdfReaderScreen extends FrameLayout {
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint footPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    // 页面位图缩放绘制：开滤波，避免位图缩放到屏幕尺寸时产生最近邻锯齿
+    private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     // 普通模式反色用（高对比模式的反色已在生成位图时完成）
-    private final Paint invertPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint invertPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private boolean invertPaintReady = false;
     private boolean paintsReady = false;
 
@@ -541,7 +611,7 @@ final class PdfReaderScreen extends FrameLayout {
                 ensureInvertPaint();
                 canvas.drawBitmap(pageBitmap, null, dst, invertPaint);
             } else {
-                canvas.drawBitmap(pageBitmap, null, dst, null);
+                canvas.drawBitmap(pageBitmap, null, dst, bmpPaint);
             }
             updateProgressViews();
             float fy = h - Util.dp(act, 20);
