@@ -126,7 +126,7 @@ final class PdfReaderScreen extends FrameLayout {
         bottomBar.addView(tvProgress, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        String[] labels = {"上一页", "反色", "对比", "下一页"};
+        String[] labels = {"上一页", "切边", "反色", "对比", "下一页"};
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView b = Util.text(act, labels[i], 15, Util.INK, false);
@@ -136,9 +136,12 @@ final class PdfReaderScreen extends FrameLayout {
                 public void onClick(View v) {
                     if (idx == 0) prevPage();
                     else if (idx == 1) {
+                        Prefs.setPdfAutoCrop(act, !Prefs.pdfAutoCrop(act));
+                        renderCurrentPage();
+                    } else if (idx == 2) {
                         Prefs.setNightMode(act, !Prefs.nightMode(act));
                         act.applyThemeAndRebuild();
-                    } else if (idx == 2) {
+                    } else if (idx == 3) {
                         Prefs.setPdfHighContrast(act, !Prefs.pdfHighContrast(act));
                         renderCurrentPage();
                     } else nextPage();
@@ -274,13 +277,14 @@ final class PdfReaderScreen extends FrameLayout {
                     float baseScale = Math.min((float) availW / size.getWidth(), (float) availH / size.getHeight());
                     boolean hc = Prefs.pdfHighContrast(act);
                     boolean invert = Prefs.nightMode(act);
+                    boolean crop = Prefs.pdfAutoCrop(act);
                     // 关键：renderPageBitmap 依赖 mNativePagesPtr 里已有该页指针，
                     // 必须先把页面加载进 native 层，否则 ptr.longValue() 抛 NPE，
                     // 库内部吞掉异常只打 "mContext may be null"，页面就一直出不来。
                     core.openPage(doc, idx);
                     final Bitmap[] holder = new Bitmap[1];
                     final boolean[] needInvert = new boolean[1];
-                    renderPageInto(size, baseScale, idx, hc, invert, holder, needInvert);
+                    renderPageInto(size, baseScale, idx, hc, invert, crop, holder, needInvert);
                     final Bitmap fbm = holder[0];
                     pageNeedsInvert = needInvert[0];
                     bm = fbm;
@@ -315,7 +319,7 @@ final class PdfReaderScreen extends FrameLayout {
     }
 
     /** 渲染单页到 holder[0]。高对比走 ARGB_8888+二值化，OOM 自动降级；needInvert 表示需 onDraw 反色。 */
-    private void renderPageInto(Size size, float baseScale, int idx, boolean hc, boolean invert,
+    private void renderPageInto(Size size, float baseScale, int idx, boolean hc, boolean invert, boolean crop,
                                 Bitmap[] holder, boolean[] needInvert) {
         if (hc) {
             float scale = baseScale * 1.6f;
@@ -331,28 +335,33 @@ final class PdfReaderScreen extends FrameLayout {
             try {
                 raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 core.renderPageBitmap(doc, raw, idx, 0, 0, w, h, true);
-                holder[0] = EinkEnhancer.enhanceForEink(raw, EinkEnhancer.MODE_OTSU, 1, invert);
+                holder[0] = EinkEnhancer.enhanceForEink(raw, EinkEnhancer.MODE_OTSU, 1, invert, crop);
                 needInvert[0] = false; // 反色已烘焙进位图
             } catch (OutOfMemoryError oom) {
                 if (raw != null) { try { raw.recycle(); } catch (Exception e) { /* ignore */ } raw = null; }
-                holder[0] = renderPlain(size, baseScale, idx);
+                holder[0] = renderPlain(size, baseScale, idx, crop);
                 needInvert[0] = invert;
             } finally {
                 if (raw != null) raw.recycle();
             }
         } else {
-            holder[0] = renderPlain(size, baseScale, idx);
+            holder[0] = renderPlain(size, baseScale, idx, crop);
             needInvert[0] = invert;
         }
     }
 
-    /** 普通渲染：RGB_565，最长边 1600。 */
-    private Bitmap renderPlain(Size size, float baseScale, int idx) {
+    /** 普通渲染：RGB_565，最长边 1600；可选切边。 */
+    private Bitmap renderPlain(Size size, float baseScale, int idx, boolean crop) {
         int w = Math.max(1, Math.round(size.getWidth() * baseScale));
         int h = Math.max(1, Math.round(size.getHeight() * baseScale));
         if (w > 1600) { h = (int) ((long) h * 1600 / w); w = 1600; }
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
         core.renderPageBitmap(doc, b, idx, 0, 0, w, h);
+        if (crop) {
+            Bitmap cropped = EinkEnhancer.cropForPlain(b);
+            if (cropped != b) b.recycle(); // 检测失败时返回原图，不能回收
+            return cropped;
+        }
         return b;
     }
 

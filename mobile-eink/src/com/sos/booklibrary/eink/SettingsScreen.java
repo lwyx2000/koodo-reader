@@ -25,6 +25,7 @@ final class SettingsScreen {
     private TextView preview;
     private TextView nightValue;
     private TextView contrastValue;
+    private TextView cropValue;
     private TextView cacheTv;
     private TextView accountTv;
     private TextView roleTv;
@@ -189,6 +190,13 @@ final class SettingsScreen {
                 act.applyThemeAndRebuild();
             }
         });
+        // PDF 自动切边（裁掉空白放大正文）
+        cropValue = addToggleRow(card, "PDF 自动切边（放大正文）", new View.OnClickListener() {
+            public void onClick(View v) {
+                Prefs.setPdfAutoCrop(act, !Prefs.pdfAutoCrop(act));
+                refreshReadingViews();
+            }
+        });
         // PDF 高对比增强
         contrastValue = addToggleRow(card, "PDF 高对比增强", new View.OnClickListener() {
             public void onClick(View v) {
@@ -261,6 +269,7 @@ final class SettingsScreen {
         preview.setTextSize(fs > 36 ? 24 : (fs < 22 ? 15 : fs));
         preview.setLineSpacing(0, Prefs.lineMulPct(act) / 100f);
         if (nightValue != null) nightValue.setText(Prefs.nightMode(act) ? "开" : "关");
+        if (cropValue != null) cropValue.setText(Prefs.pdfAutoCrop(act) ? "开" : "关");
         if (contrastValue != null) contrastValue.setText(Prefs.pdfHighContrast(act) ? "开" : "关");
     }
 
@@ -314,11 +323,11 @@ final class SettingsScreen {
 
     private void buildAboutCard() {
         LinearLayout card = addCard("关于");
-        card.addView(Util.text(act, "拾卷电纸版 1.6.3", 16, Util.INK_STRONG, true));
+        card.addView(Util.text(act, "拾卷电纸版 1.6.4", 16, Util.INK_STRONG, true));
         TextView desc = Util.text(act,
                 "专为 Android 4.4 墨水屏设备（如 Leadpie X1）打造的原生简化版，界面沿用纸色 · 墨色 · 赭石。\n\n"
-                        + "支持：书架与搜索、EPUB / TXT 阅读（含插图、目录、字号行距）、PDF 阅读（按页显示、左右滑翻页、跳页、墨水屏高对比增强）、反色模式（白字黑底）、阅读进度与书库同步。\n\n"
-                        + "PDF 为固定版面，不支持改字号；在阅读页底栏可切换反色与高对比。不支持 MOBI / CBZ 等格式，以及导入、书库管理（请在手机端或电脑端操作）。",
+                        + "支持：书架与搜索、EPUB / TXT 阅读（含插图、目录、字号行距）、PDF 阅读（按页显示、左右滑翻页、跳页、墨水屏高对比增强、自动切边放大正文）、反色模式（白字黑底）、阅读进度与书库同步。\n\n"
+                        + "PDF 为固定版面，不支持改字号；在阅读页底栏可切换切边、反色与高对比。不支持 MOBI / CBZ 等格式，以及导入、书库管理（请在手机端或电脑端操作）。",
                 13, Util.MUTED, false);
         desc.setLineSpacing(Util.dp(act, 5), 1f);
         card.addView(desc, Util.llp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, Util.dp(act, 8), 0, 0));

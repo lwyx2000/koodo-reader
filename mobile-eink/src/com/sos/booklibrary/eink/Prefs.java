@@ -144,6 +144,15 @@ final class Prefs {
         sp(c).edit().putBoolean("pdf_high_contrast", v).apply();
     }
 
+    /** PDF 自动切边（裁掉四周空白放大正文）：默认开。 */
+    static boolean pdfAutoCrop(Context c) {
+        return sp(c).getBoolean("pdf_auto_crop", true);
+    }
+
+    static void setPdfAutoCrop(Context c, boolean v) {
+        sp(c).edit().putBoolean("pdf_auto_crop", v).apply();
+    }
+
     // ---- 阅读进度（本地） ----
     static JSONObject progressMap(Context c) {
         try {
