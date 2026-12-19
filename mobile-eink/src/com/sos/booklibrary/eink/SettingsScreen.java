@@ -23,6 +23,8 @@ final class SettingsScreen {
     private TextView fontValue;
     private TextView lineValue;
     private TextView preview;
+    private TextView nightValue;
+    private TextView contrastValue;
     private TextView cacheTv;
     private TextView accountTv;
     private TextView roleTv;
@@ -180,6 +182,21 @@ final class SettingsScreen {
         plp.topMargin = Util.dp(act, 10);
         card.addView(preview, plp);
 
+        // 反色模式（白字黑底）
+        nightValue = addToggleRow(card, "反色模式（白字黑底）", new View.OnClickListener() {
+            public void onClick(View v) {
+                Prefs.setNightMode(act, !Prefs.nightMode(act));
+                act.applyThemeAndRebuild();
+            }
+        });
+        // PDF 高对比增强
+        contrastValue = addToggleRow(card, "PDF 高对比增强", new View.OnClickListener() {
+            public void onClick(View v) {
+                Prefs.setPdfHighContrast(act, !Prefs.pdfHighContrast(act));
+                refreshReadingViews();
+            }
+        });
+
         minus1.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 changeFont(-2);
@@ -201,6 +218,24 @@ final class SettingsScreen {
             }
         });
         refreshReadingViews();
+    }
+
+    /** 一行「标签 + 开/关」开关，点击整行触发 onToggle。 */
+    private TextView addToggleRow(LinearLayout card, String label, View.OnClickListener onToggle) {
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Util.dp(act, 11), 0, Util.dp(act, 11));
+        row.addView(Util.text(act, label, 15, Util.INK, false));
+        TextView v = Util.text(act, "", 15, Util.ACCENT_STRONG, true);
+        v.setGravity(Gravity.END);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.weight = 1;
+        vlp.leftMargin = Util.dp(act, 12);
+        row.addView(v, vlp);
+        row.setOnClickListener(onToggle);
+        card.addView(row, Util.llp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, Util.dp(act, 4), 0, 0));
+        return v;
     }
 
     private void changeFont(int delta) {
@@ -225,6 +260,8 @@ final class SettingsScreen {
         lineValue.setText(String.format(Locale.US, "%.1f 倍", Prefs.lineMulPct(act) / 100f));
         preview.setTextSize(fs > 36 ? 24 : (fs < 22 ? 15 : fs));
         preview.setLineSpacing(0, Prefs.lineMulPct(act) / 100f);
+        if (nightValue != null) nightValue.setText(Prefs.nightMode(act) ? "开" : "关");
+        if (contrastValue != null) contrastValue.setText(Prefs.pdfHighContrast(act) ? "开" : "关");
     }
 
     private void buildStorageCard() {
@@ -277,11 +314,11 @@ final class SettingsScreen {
 
     private void buildAboutCard() {
         LinearLayout card = addCard("关于");
-        card.addView(Util.text(act, "拾卷电纸版 1.6.2", 16, Util.INK_STRONG, true));
+        card.addView(Util.text(act, "拾卷电纸版 1.6.3", 16, Util.INK_STRONG, true));
         TextView desc = Util.text(act,
                 "专为 Android 4.4 墨水屏设备（如 Leadpie X1）打造的原生简化版，界面沿用纸色 · 墨色 · 赭石。\n\n"
-                        + "支持：书架与搜索、EPUB / TXT 阅读（含插图、目录、字号行距）、PDF 阅读（按页显示、左右滑翻页、跳页）、阅读进度与书库同步。\n\n"
-                        + "PDF 为固定版面，不支持改字号/夜间模式；不支持 MOBI / CBZ 等格式，以及导入、书库管理（请在手机端或电脑端操作）。",
+                        + "支持：书架与搜索、EPUB / TXT 阅读（含插图、目录、字号行距）、PDF 阅读（按页显示、左右滑翻页、跳页、墨水屏高对比增强）、反色模式（白字黑底）、阅读进度与书库同步。\n\n"
+                        + "PDF 为固定版面，不支持改字号；在阅读页底栏可切换反色与高对比。不支持 MOBI / CBZ 等格式，以及导入、书库管理（请在手机端或电脑端操作）。",
                 13, Util.MUTED, false);
         desc.setLineSpacing(Util.dp(act, 5), 1f);
         card.addView(desc, Util.llp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, Util.dp(act, 8), 0, 0));

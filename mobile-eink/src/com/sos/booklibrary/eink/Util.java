@@ -17,25 +17,79 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
-/** 颜色取自手机端 styles.css 的「纸色 · 墨色 · 赭石」主题，墨水屏上统一用实色。 */
+/** 颜色取自手机端 styles.css 的「纸色 · 墨色 · 赭石」主题，墨水屏上统一用实色。
+ *  支持反色主题：所有颜色改为运行时读取，调用 applyTheme() 后新建的界面自动生效。 */
 final class Util {
     private Util() {}
 
-    // 墨水屏灰阶有限，浅色容易发虚：底色尽量提亮，文字/线条整体加深，正文用纯黑。
-    static final int PAPER = 0xFFFBF9F4;
-    static final int PAPER_RAISED = 0xFFFFFFFF;
-    static final int COVER = 0xFFDED5C2;
-    static final int INK = 0xFF1A1815;
-    static final int INK_STRONG = 0xFF000000;
-    static final int MUTED = 0xFF4A453E;
-    static final int FAINT = 0xFF6E675C;
-    static final int LINE = 0xFFC8C1B4;
-    static final int LINE_STRONG = 0xFFA89F90;
-    static final int ACCENT = 0xFF8A4620;
-    static final int ACCENT_STRONG = 0xFF6E3718;
-    static final int ACCENT_SOFT = 0xFFEADBCB;
-    static final int DANGER = 0xFF932C1C;
-    static final int OK = 0xFF35664A;
+    // 日间（纸色底 / 黑字）
+    private static final int PAPER_DAY = 0xFFFBF9F4;
+    private static final int PAPER_RAISED_DAY = 0xFFFFFFFF;
+    private static final int COVER_DAY = 0xFFDED5C2;
+    private static final int INK_DAY = 0xFF1A1815;
+    private static final int INK_STRONG_DAY = 0xFF000000;
+    private static final int MUTED_DAY = 0xFF4A453E;
+    private static final int FAINT_DAY = 0xFF6E675C;
+    private static final int LINE_DAY = 0xFFC8C1B4;
+    private static final int LINE_STRONG_DAY = 0xFFA89F90;
+    private static final int ACCENT_DAY = 0xFF8A4620;
+    private static final int ACCENT_STRONG_DAY = 0xFF6E3718;
+    private static final int ACCENT_SOFT_DAY = 0xFFEADBCB;
+    private static final int DANGER_DAY = 0xFF932C1C;
+    private static final int OK_DAY = 0xFF35664A;
+
+    // 反色（黑底 / 白字）—— 墨水屏上对比度更高，笔画更实
+    private static final int PAPER_NIGHT = 0xFF000000;
+    private static final int PAPER_RAISED_NIGHT = 0xFF0A0A0A;
+    private static final int COVER_NIGHT = 0xFF1C1C1C;
+    private static final int INK_NIGHT = 0xFFE8E8E8;
+    private static final int INK_STRONG_NIGHT = 0xFFFFFFFF;
+    private static final int MUTED_NIGHT = 0xFFBFBFBF;
+    private static final int FAINT_NIGHT = 0xFF9A9A9A;
+    private static final int LINE_NIGHT = 0xFF4A4A4A;
+    private static final int LINE_STRONG_NIGHT = 0xFF7A7A7A;
+    private static final int ACCENT_NIGHT = 0xFFD8A06A;
+    private static final int ACCENT_STRONG_NIGHT = 0xFFE8BC8A;
+    private static final int ACCENT_SOFT_NIGHT = 0xFF2A2118;
+    private static final int DANGER_NIGHT = 0xFFE08A76;
+    private static final int OK_NIGHT = 0xFF7FB494;
+
+    // 当前主题颜色（非 final，随 applyTheme 切换）
+    static int PAPER = PAPER_DAY;
+    static int PAPER_RAISED = PAPER_RAISED_DAY;
+    static int COVER = COVER_DAY;
+    static int INK = INK_DAY;
+    static int INK_STRONG = INK_STRONG_DAY;
+    static int MUTED = MUTED_DAY;
+    static int FAINT = FAINT_DAY;
+    static int LINE = LINE_DAY;
+    static int LINE_STRONG = LINE_STRONG_DAY;
+    static int ACCENT = ACCENT_DAY;
+    static int ACCENT_STRONG = ACCENT_STRONG_DAY;
+    static int ACCENT_SOFT = ACCENT_SOFT_DAY;
+    static int DANGER = DANGER_DAY;
+    static int OK = OK_DAY;
+
+    static boolean isNight = false;
+
+    /** 切换主题。注意：已有的 View 颜色不会自动刷新，需要重建界面；阅读器各自读取。 */
+    static void applyTheme(boolean night) {
+        isNight = night;
+        PAPER = night ? PAPER_NIGHT : PAPER_DAY;
+        PAPER_RAISED = night ? PAPER_RAISED_NIGHT : PAPER_RAISED_DAY;
+        COVER = night ? COVER_NIGHT : COVER_DAY;
+        INK = night ? INK_NIGHT : INK_DAY;
+        INK_STRONG = night ? INK_STRONG_NIGHT : INK_STRONG_DAY;
+        MUTED = night ? MUTED_NIGHT : MUTED_DAY;
+        FAINT = night ? FAINT_NIGHT : FAINT_DAY;
+        LINE = night ? LINE_NIGHT : LINE_DAY;
+        LINE_STRONG = night ? LINE_STRONG_NIGHT : LINE_STRONG_DAY;
+        ACCENT = night ? ACCENT_NIGHT : ACCENT_DAY;
+        ACCENT_STRONG = night ? ACCENT_STRONG_NIGHT : ACCENT_STRONG_DAY;
+        ACCENT_SOFT = night ? ACCENT_SOFT_NIGHT : ACCENT_SOFT_DAY;
+        DANGER = night ? DANGER_NIGHT : DANGER_DAY;
+        OK = night ? OK_NIGHT : OK_DAY;
+    }
 
     static int dp(Context c, float v) {
         float d = c.getResources().getDisplayMetrics().density;

@@ -126,6 +126,24 @@ final class Prefs {
         sp(c).edit().putInt("line_mul", v).apply();
     }
 
+    /** 反色模式：白字黑底，默认关（纸色黑字）。 */
+    static boolean nightMode(Context c) {
+        return sp(c).getBoolean("night_mode", false);
+    }
+
+    static void setNightMode(Context c, boolean v) {
+        sp(c).edit().putBoolean("night_mode", v).apply();
+    }
+
+    /** PDF 墨水屏高对比增强：默认开，关闭时显示原始渲染。 */
+    static boolean pdfHighContrast(Context c) {
+        return sp(c).getBoolean("pdf_high_contrast", true);
+    }
+
+    static void setPdfHighContrast(Context c, boolean v) {
+        sp(c).edit().putBoolean("pdf_high_contrast", v).apply();
+    }
+
     // ---- 阅读进度（本地） ----
     static JSONObject progressMap(Context c) {
         try {

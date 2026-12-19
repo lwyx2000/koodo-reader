@@ -58,6 +58,7 @@ final class PdfReaderScreen extends FrameLayout {
     private Bitmap pageBitmap;
     private boolean rendering = false;
     private int renderW = 0, renderH = 0;
+    private boolean pageNeedsInvert = false; // 当前页位图未内建反色、需 onDraw 用 ColorMatrix 反转
 
     private final int sidePad;
     private final int topPad;
@@ -125,7 +126,7 @@ final class PdfReaderScreen extends FrameLayout {
         bottomBar.addView(tvProgress, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        String[] labels = {"上一页", "跳页", "下一页"};
+        String[] labels = {"上一页", "反色", "对比", "下一页"};
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView b = Util.text(act, labels[i], 15, Util.INK, false);
@@ -134,8 +135,13 @@ final class PdfReaderScreen extends FrameLayout {
             b.setOnClickListener(new OnClickListener() {
                 public void onClick(View v) {
                     if (idx == 0) prevPage();
-                    else if (idx == 1) showJumpDialog();
-                    else nextPage();
+                    else if (idx == 1) {
+                        Prefs.setNightMode(act, !Prefs.nightMode(act));
+                        act.applyThemeAndRebuild();
+                    } else if (idx == 2) {
+                        Prefs.setPdfHighContrast(act, !Prefs.pdfHighContrast(act));
+                        renderCurrentPage();
+                    } else nextPage();
                 }
             });
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT);
@@ -265,18 +271,19 @@ final class PdfReaderScreen extends FrameLayout {
                 Bitmap bm = null;
                 try {
                     Size size = core.getPageSize(doc, idx);
-                    float scale = Math.min((float) availW / size.getWidth(), (float) availH / size.getHeight());
-                    int w = Math.max(1, Math.round(size.getWidth() * scale));
-                    int h = Math.max(1, Math.round(size.getHeight() * scale));
-                    // 4.4 设备内存小，限制单页位图不超过约 1600px 宽
-                    if (w > 1600) { h = (int) ((long) h * 1600 / w); w = 1600; }
-                    bm = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+                    float baseScale = Math.min((float) availW / size.getWidth(), (float) availH / size.getHeight());
+                    boolean hc = Prefs.pdfHighContrast(act);
+                    boolean invert = Prefs.nightMode(act);
                     // 关键：renderPageBitmap 依赖 mNativePagesPtr 里已有该页指针，
                     // 必须先把页面加载进 native 层，否则 ptr.longValue() 抛 NPE，
                     // 库内部吞掉异常只打 "mContext may be null"，页面就一直出不来。
                     core.openPage(doc, idx);
-                    core.renderPageBitmap(doc, bm, idx, 0, 0, w, h);
-                    final Bitmap fbm = bm;
+                    final Bitmap[] holder = new Bitmap[1];
+                    final boolean[] needInvert = new boolean[1];
+                    renderPageInto(size, baseScale, idx, hc, invert, holder, needInvert);
+                    final Bitmap fbm = holder[0];
+                    pageNeedsInvert = needInvert[0];
+                    bm = fbm;
                     ui.post(new Runnable() {
                         public void run() {
                             if (!destroyed && idx == pageIdx) {
@@ -305,6 +312,48 @@ final class PdfReaderScreen extends FrameLayout {
                 }
             }
         });
+    }
+
+    /** 渲染单页到 holder[0]。高对比走 ARGB_8888+二值化，OOM 自动降级；needInvert 表示需 onDraw 反色。 */
+    private void renderPageInto(Size size, float baseScale, int idx, boolean hc, boolean invert,
+                                Bitmap[] holder, boolean[] needInvert) {
+        if (hc) {
+            float scale = baseScale * 1.6f;
+            int w = Math.max(1, Math.round(size.getWidth() * scale));
+            int h = Math.max(1, Math.round(size.getHeight() * scale));
+            final int MAX_EDGE = 1800;
+            if (w > MAX_EDGE || h > MAX_EDGE) {
+                float k = MAX_EDGE / (float) Math.max(w, h);
+                w = Math.max(1, Math.round(w * k));
+                h = Math.max(1, Math.round(h * k));
+            }
+            Bitmap raw = null;
+            try {
+                raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                core.renderPageBitmap(doc, raw, idx, 0, 0, w, h, true);
+                holder[0] = EinkEnhancer.enhanceForEink(raw, EinkEnhancer.MODE_OTSU, 1, invert);
+                needInvert[0] = false; // 反色已烘焙进位图
+            } catch (OutOfMemoryError oom) {
+                if (raw != null) { try { raw.recycle(); } catch (Exception e) { /* ignore */ } raw = null; }
+                holder[0] = renderPlain(size, baseScale, idx);
+                needInvert[0] = invert;
+            } finally {
+                if (raw != null) raw.recycle();
+            }
+        } else {
+            holder[0] = renderPlain(size, baseScale, idx);
+            needInvert[0] = invert;
+        }
+    }
+
+    /** 普通渲染：RGB_565，最长边 1600。 */
+    private Bitmap renderPlain(Size size, float baseScale, int idx) {
+        int w = Math.max(1, Math.round(size.getWidth() * baseScale));
+        int h = Math.max(1, Math.round(size.getHeight() * baseScale));
+        if (w > 1600) { h = (int) ((long) h * 1600 / w); w = 1600; }
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+        core.renderPageBitmap(doc, b, idx, 0, 0, w, h);
+        return b;
     }
 
     // ---------------- 翻页与进度 ----------------
@@ -424,7 +473,22 @@ final class PdfReaderScreen extends FrameLayout {
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint footPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    // 普通模式反色用（高对比模式的反色已在生成位图时完成）
+    private final Paint invertPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private boolean invertPaintReady = false;
     private boolean paintsReady = false;
+
+    private void ensureInvertPaint() {
+        if (invertPaintReady) return;
+        android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix(new float[]{
+                -1, 0, 0, 0, 255,
+                0, -1, 0, 0, 255,
+                0, 0, -1, 0, 255,
+                0, 0, 0, 1, 0
+        });
+        invertPaint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+        invertPaintReady = true;
+    }
 
     private void ensurePaints() {
         if (paintsReady) return;
@@ -464,7 +528,12 @@ final class PdfReaderScreen extends FrameLayout {
             int left = (w - dw) / 2;
             int top = topPad + (availH - dh) / 2;
             android.graphics.RectF dst = new android.graphics.RectF(left, top, left + dw, top + dh);
-            canvas.drawBitmap(pageBitmap, null, dst, null);
+            if (pageNeedsInvert) {
+                ensureInvertPaint();
+                canvas.drawBitmap(pageBitmap, null, dst, invertPaint);
+            } else {
+                canvas.drawBitmap(pageBitmap, null, dst, null);
+            }
             updateProgressViews();
             float fy = h - Util.dp(act, 20);
             String foot = String.format(Locale.US, "第 %d/%d 页 · 左滑下一页 右滑上一页", pageIdx + 1, pageCount);

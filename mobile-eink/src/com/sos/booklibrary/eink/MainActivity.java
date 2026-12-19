@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Util.applyTheme(Prefs.nightMode(this));
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Util.PAPER);
@@ -166,6 +167,26 @@ public class MainActivity extends Activity {
 
     void onProgress(Book b) {
         if (shelf != null) shelf.bookUpdated(b);
+    }
+
+    /** 主题切换后重建所有界面（颜色是构造时读取的，必须重建）。阅读中会按已保存的进度续读。 */
+    void applyThemeAndRebuild() {
+        Util.applyTheme(Prefs.nightMode(this));
+        root.setBackgroundColor(Util.PAPER);
+        navBar.setBackgroundColor(Util.PAPER_RAISED);
+        login = new LoginScreen(this);
+        shelf = new ShelfScreen(this);
+        settings = new SettingsScreen(this);
+        if (reader != null || pdfReader != null) {
+            Book b = reader != null ? reader.book : pdfReader.book;
+            openReader(b);
+        } else if (showing == SCREEN_SETTINGS) {
+            showSettings();
+        } else if (showing == SCREEN_LOGIN) {
+            showLogin();
+        } else {
+            showShelf();
+        }
     }
 
     @Override

@@ -156,7 +156,7 @@ final class ReaderScreen extends FrameLayout {
 
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        String[] labels = {"上一章", "目录", "字号", "下一章"};
+        String[] labels = {"上一章", "目录", "字号", "反色", "下一章"};
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView b = Util.text(act, labels[i], 15, Util.INK, false);
@@ -167,7 +167,10 @@ final class ReaderScreen extends FrameLayout {
                     if (idx == 0) goChapter(-1);
                     else if (idx == 1) showToc();
                     else if (idx == 2) showFontDialog();
-                    else goChapter(1);
+                    else if (idx == 3) {
+                        Prefs.setNightMode(act, !Prefs.nightMode(act));
+                        act.applyThemeAndRebuild();
+                    } else goChapter(1);
                 }
             });
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT);
