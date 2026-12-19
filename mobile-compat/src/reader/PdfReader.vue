@@ -129,11 +129,11 @@ function onScroll() {
     else break
   }
   if (found !== current.value) current.value = found
-  const max = Math.max(1, scroller.value.scrollHeight - scroller.value.clientHeight)
-  const pct = Math.min(1, Math.max(0, top / max))
   clearTimeout(scrollTimer)
   scrollTimer = setTimeout(() => {
-    emit('progress', { pct, page: found, total: total.value })
+    // 百分比按页码算（与进度条拖动 seek、初始进度同一公式），不按像素比例：
+    // 像素比例受页面渲染高度影响，和页码换算出来的值对不上
+    emitProgress(found)
   }, 120)
 }
 

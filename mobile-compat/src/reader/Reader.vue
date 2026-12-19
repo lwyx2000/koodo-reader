@@ -137,6 +137,13 @@ const startPct =
       ? remote.pct
       : Math.min(1, Math.max(0, Number(props.book.progress || 0) / 100))
 
+// 打开前先按上次存下的位置占住进度与页数显示，渲染器上报真实位置后再覆盖。
+// 以前这里只靠 progressFloor 兜底，续读一旦落偏，进度条就会一直停在旧数字上。
+progress.value = ignoreSavedLoc.value ? 0 : startPct
+if (startPage > 0) pageInfo.value = { page: startPage, total: 0 }
+const startPageEff = computed(() => (ignoreSavedLoc.value ? 0 : startPage))
+const startPctEff = computed(() => (ignoreSavedLoc.value ? 0 : startPct))
+
 const formatLabel = computed(() => FORMAT_TITLE[format.value] || '电子书')
 const subtitle = computed(() => {
   if (loading.value) return statusText.value || '正在打开…'
@@ -169,12 +176,6 @@ function readPos() {
 
 let saveTimer = 0
 let lastLoc = startLoc
-// 打开初期的 relocated 落在封面/第一节，不能拿来覆盖上次读到的进度
-let openAt = 0
-let progressArmed = false
-// 下限取「本机记录」和「服务端进度」里更靠后的那个：本机记录有时是上次打开时被封面写脏的 0%，
-// 只信它会让续读进度被一次次清零
-let progressFloor = Math.max(startPct, Math.min(1, Math.max(0, Number(props.book.progress || 0) / 100)))
 
 function persistPos() {
   const payload = {
@@ -195,23 +196,17 @@ function savePos() {
   saveTimer = setTimeout(persistPos, 400)
 }
 
-function onLocated() {
-  // 已经准确落到上次读到的章节，后续位置都可信（哪怕数值比旧记录小，
-  // 那是别的阅读器按页算的，这里按字符算）
-  progressArmed = true
-}
-
 function onProgress(p) {
-  // 打开瞬间渲染器会先报封面位置（0%），直接存下去会把续读进度清零；
-  // 位置明显比上次读到的更靠前时先忽略，等定位稳定或用户真的往后读再记录。
-  if (!progressArmed) {
-    if (typeof p.pct === 'number' && p.pct + 0.02 < progressFloor) return
-    if (Date.now() - openAt < 900) return
-    progressArmed = true
+  if (!p) return
+  // 渲染器上报的就是当前真实位置，直接采信并落盘。
+  // 以前有个「刚打开 900ms 内、或百分比低于上次记录就先丢掉」的守卫：
+  // 续读落到更靠前的位置（或从目录重读）后，后面的进度一直被丢掉，
+  // 进度条停在旧数字、退出时又把旧数字写回去，就是「才看到目录却显示 5.2%」。
+  if (typeof p.pct === 'number' && isFinite(p.pct)) {
+    progress.value = Math.min(1, Math.max(0, p.pct))
   }
-  if (typeof p.pct === 'number' && isFinite(p.pct)) progress.value = Math.min(1, Math.max(0, p.pct))
   if (p.page) pageInfo.value = { page: p.page, total: p.total || pageInfo.value.total }
-  if (p.total) pageInfo.value = { page: p.page || pageInfo.value.page, total: p.total }
+  else if (p.total) pageInfo.value = { page: pageInfo.value.page, total: p.total }
   if (p.loc) lastLoc = p.loc
   savePos()
   emit('progress', { pct: progress.value, loc: lastLoc || null })
@@ -237,8 +232,7 @@ function reopenFromStart() {
   ignoreSavedLoc.value = true
   lastLoc = ''
   progress.value = 0
-  // 主动从头打开：不再用旧进度做下限，否则前面几章永远存不进去
-  progressFloor = 0
+  pageInfo.value = { page: 0, total: 0 }
   open()
 }
 
@@ -246,8 +240,6 @@ async function open() {
   loading.value = true
   error.value = ''
   restartable.value = false
-  openAt = Date.now()
-  progressArmed = false
   try {
     if (format.value === 'unsupported') {
       throw new Error('暂不支持在 App 内阅读该格式')
@@ -260,7 +252,6 @@ async function open() {
     if (format.value === 'docx') html.value = await buildDocxHtml(res.buffer)
     else if (['txt', 'md', 'html', 'fb2'].includes(format.value)) html.value = await buildTextHtml(res.buffer, format.value)
     else if (format.value === 'cbz') pages.value = await buildCbzPages(res.buffer)
-    progress.value = progressFloor
     loading.value = false
   } catch (e) {
     loading.value = false
@@ -676,7 +667,7 @@ onBeforeUnmount(() => {
         :buffer="buffer"
         :settings="settings"
         :start-loc="startLocEff"
-        :start-pct="startPct"
+        :start-pct="startPctEff"
         :book-key="book.id"
         @progress="onProgress"
         @toc="toc = $event"
@@ -684,7 +675,6 @@ onBeforeUnmount(() => {
         @select="onSelect"
         @next="turn(1)"
         @prev="turn(-1)"
-        @located="onLocated"
         @error="onReaderError"
       />
 
@@ -693,7 +683,7 @@ onBeforeUnmount(() => {
         ref="pdfRef"
         :buffer="buffer"
         :settings="settings"
-        :start-page="startPage"
+        :start-page="startPageEff"
         @progress="onProgress"
         @toggle="onTapZone"
         @select="onSelect"
@@ -706,7 +696,7 @@ onBeforeUnmount(() => {
         v-else-if="format === 'cbz'"
         ref="cbzRef"
         :pages="pages"
-        :start-pct="startPct"
+        :start-pct="startPctEff"
         @progress="onProgress"
         @toggle="onTapZone"
         @select="onSelect"
@@ -719,7 +709,7 @@ onBeforeUnmount(() => {
         ref="scrollRef"
         :html="html"
         :settings="settings"
-        :start-pct="startPct"
+        :start-pct="startPctEff"
         @progress="onProgress"
         @toggle="onTapZone"
         @select="onSelect"

@@ -11,7 +11,7 @@ const props = defineProps({
   /** 用来缓存定位表（book.id），避免每次打开都重新生成、进度一开始不准 */
   bookKey: { type: String, default: '' }
 })
-const emit = defineEmits(['progress', 'toc', 'toggle', 'ready', 'error', 'next', 'prev', 'located', 'select'])
+const emit = defineEmits(['progress', 'toc', 'toggle', 'ready', 'error', 'next', 'prev', 'select'])
 
 const host = ref(null)
 let book = null
@@ -455,30 +455,23 @@ function alignToTarget(target) {
   const views = m.views && m.views.all ? m.views.all() : []
   const view = views.find((v) => v && v.section && v.section.index === section.index)
   let top = view && view.element ? view.element.offsetTop : NaN
-  // CFI 能精确到章内某一段，用它算段落相对章节顶部的距离
-  if (isFinite(top) && String(target).startsWith('epubcfi(') && section.document) {
+  // CFI 能精确到章内某一段，用它算段落相对章节顶部的距离。
+  // 注意 book.getRange() 是异步的（返回 Promise），以前直接取 startContainer 永远是空，
+  // 章内偏移从没生效，续读只能落到章节开头；这里和 epub.js 自己一样直接量 iframe 内的位置。
+  if (isFinite(top) && String(target).startsWith('epubcfi(') && view && view.contents) {
     try {
-      const range = book.getRange(target)
-      const node = range && range.startContainer
-      const el = node ? (node.nodeType === 3 ? node.parentElement : node) : null
-      if (el) {
-        const base = section.document.documentElement.getBoundingClientRect().top
-        const within = Math.max(0, el.getBoundingClientRect().top - base)
+      const pos = view.locationOf(target)
+      if (pos && isFinite(pos.top)) {
+        const within = Math.max(0, pos.top)
         if (within > 0) top += within
       }
     } catch (e) {
       /* CFI 失效就停在章节开头 */
     }
-  } else if (isFinite(top) && props.startPct > 0.005 && m.container.scrollHeight > m.container.clientHeight + 4) {
-    // 只有百分比（别的阅读器写的记录）时按比例补章内位置
-    const byPct = props.startPct * (m.container.scrollHeight - m.container.clientHeight)
-    if (Math.abs(byPct - top) > 8) top = byPct
   }
   if (isFinite(top) && top >= 0 && Math.abs(m.container.scrollTop - top) > 4) {
     setScrollTop(m.container, top)
   }
-  // 定位成功：告诉 Reader 可以按实际位置校准进度了（旧记录可能是别的阅读器按页算的，数值会不一样）
-  emit('located')
   setTimeout(() => {
     try {
       const cur = rendition && rendition.currentLocation()
@@ -490,34 +483,6 @@ function alignToTarget(target) {
       /* ignore */
     }
   }, 90)
-}
-
-/**
- * 连续模式的容器高度是边滚边长的，刚 display 完就按百分比算会落在前面几章。
- * 等 scrollHeight 连续两次不变（最多约 1.6 秒）后再按存下的百分比校准章内位置。
- */
-function alignByPct(tries = 8) {
-  if (destroyed || userInteracted || !rendition || props.startPct <= 0.005) return
-  const c = rendition.manager && rendition.manager.container
-  if (!c) return
-  let last = -1
-  let stable = 0
-  const tick = () => {
-    if (destroyed || userInteracted || !rendition) return
-    const h = c.scrollHeight
-    if (h === last) stable += 1
-    else {
-      stable = 0
-      last = h
-    }
-    if (stable >= 2 && h > c.clientHeight + 4) {
-      const top = props.startPct * (h - c.clientHeight)
-      if (Math.abs(c.scrollTop - top) > 8) setScrollTop(c, top)
-      return
-    }
-    if (tries-- > 0) setTimeout(tick, 120)
-  }
-  tick()
 }
 
 function loadCachedLocations() {
@@ -735,20 +700,25 @@ function spineItems() {
   return (book && book.spine && book.spine.spineItems) || []
 }
 
-function percentOf(loc) {
-  if (!loc || !loc.start) return 0
+/**
+ * 进度百分比统一用 epub.js 的定位表（全书字符位置）来算。
+ * 连续滚动容器的 scrollHeight 只包含当前已加载的几章：刚打开时只有前几章，
+ * 拿它当分母会把「才翻到目录」算成 5%、章节中间算成 50%，等后面章节加载进来又往回掉。
+ * 定位表生成完成前（total 还是 0 / 还在追加）百分比先不报，等生成完再校准成真实位置。
+ */
+function locationPercent(loc) {
   try {
-    if (book && book.locations && book.locations.length && book.locations.length()) {
-      const p = book.locations.percentageFromCfi(loc.start.cfi)
-      if (typeof p === 'number' && isFinite(p)) return Math.min(1, Math.max(0, p))
-    }
+    const cur = loc || (rendition && rendition.location)
+    const start = cur && cur.start
+    if (!start || !start.cfi || !book || !book.locations) return null
+    const locs = book.locations
+    if (!(locs.total > 0) || !locs.length || !locs.length()) return null
+    const p = locs.percentageFromCfi(start.cfi)
+    if (typeof p === 'number' && isFinite(p)) return Math.min(1, Math.max(0, p))
   } catch (e) {
-    /* 没有 locations 时回退到脊索引 */
+    /* 定位表不可用时先不上报百分比 */
   }
-  const items = spineItems()
-  if (!items.length) return 0
-  const idx = typeof loc.start.index === 'number' ? loc.start.index : 0
-  return Math.min(1, Math.max(0, idx / Math.max(1, items.length - 1)))
+  return null
 }
 
 function emitProgress(loc) {
@@ -757,55 +727,10 @@ function emitProgress(loc) {
   const now = Date.now()
   if (now - lastProgressAt < 200) return
   lastProgressAt = now
-  // 统一用渲染高度算百分比：relocated 的字符比例只覆盖到章节，章内会突然跳回
-  const byScroll = pctFromScroll(loc)
-  emit('progress', { pct: byScroll === null ? percentOf(loc) : byScroll, loc: loc.start.cfi || '' })
-}
-
-/* ---------- 连续滚动：epub.js 只在跨章节时 relocated，章内滚动要自己算 ----------
-   用渲染高度做比例：continuous 会把章节按顺序铺开，容器 scrollTop 就是读者看到的
-   位置，比按脊索引估算直观，也不会因为定位表采样粒度粗而卡住不动。 */
-let maxScrollSeen = 0
-
-/**
- * 当前可见内容最多能算到全书多少。
- * epub.js 已经按字符算好了 currentLocation().end.percentage（这一章结束处的位置），
- * 拿它当上限即可：连续滚动是边滚边长高的，刚打开时只有前一两个章节、后面的章节
- * 还是估算高度，这时「滚到已加载部分的底部」会被除成很高的比例，甚至直接算成
- * 100%（整本书变成「已读完」，而且服务端进度只增不减，永远退不回来）。
- */
-function chapterCap(loc) {
-  try {
-    // 不要在这里调 rendition.currentLocation()：它会重排所有章节（见 lightenLocate）。
-    // relocated 带上来的 loc / rendition.location 本身就够算本章上限。
-    const cur = loc || (rendition && rendition.location)
-    const end = cur && cur.end
-    if (!end) return null
-    if (typeof end.percentage === 'number' && isFinite(end.percentage)) {
-      return Math.min(0.999, Math.max(0, end.percentage))
-    }
-    const items = spineItems()
-    if (items.length > 1 && typeof end.index === 'number' && end.index < items.length - 1) {
-      return Math.min(0.999, (end.index + 1) / items.length)
-    }
-  } catch (e) {
-    /* 没有定位表就退回原始比例 */
-  }
-  return null
-}
-
-function pctFromScroll(loc) {
-  const m = rendition && rendition.manager
-  const c = m && m.container
-  if (!c || !c.scrollHeight) return null
-  // 后续章节是边滚边加载的，分母只增不减，避免进度条突然往回跳
-  maxScrollSeen = Math.max(maxScrollSeen, c.scrollHeight)
-  const max = maxScrollSeen - c.clientHeight
-  if (max <= 0) return 0
-  let pct = Math.min(1, Math.max(0, c.scrollTop / max))
-  const cap = chapterCap(loc)
-  if (cap !== null && pct > cap) pct = cap
-  return pct
+  const pct = locationPercent(loc)
+  const payload = { loc: loc.start.cfi || '' }
+  if (pct !== null) payload.pct = pct
+  emit('progress', payload)
 }
 
 let scrollTimer = 0
@@ -824,15 +749,11 @@ function onScroll() {
   scrollTimer = setTimeout(() => {
     if (destroyed || !rendition) return
     const cur = rendition.location || null
-    const pct = pctFromScroll(cur)
-    if (pct === null) return
-    let loc = ''
-    try {
-      loc = (cur && cur.start && cur.start.cfi) || ''
-    } catch (e) {
-      /* ignore */
-    }
-    emit('progress', { pct, loc })
+    const cfi = (cur && cur.start && cur.start.cfi) || ''
+    const pct = locationPercent(cur)
+    const payload = { loc: cfi }
+    if (pct !== null) payload.pct = pct
+    emit('progress', payload)
     lastProgressAt = Date.now()
   }, 240)
 }
@@ -948,15 +869,15 @@ onMounted(async () => {
     // 先把上次存下的定位表装回去，这样首屏的百分比就是按字符算的，不会显示成「第几章」
     const cachedLocations = loadCachedLocations()
     let startTarget = resolveTarget(props.startLoc)
-    // 只有百分比（别的阅读器按页算的）时，用定位表反查 CFI，比从章节开头打开更接近原位置
-    if (!startTarget && props.startPct > 0) {
+    // 只有百分比（别的阅读器留下的记录）时，用完整定位表反查 CFI，比按已加载高度猜位置准
+    if (!startTarget && props.startPct > 0.005) {
       try {
-        if (book.locations.length()) {
+        if (book.locations.total > 0) {
           const cfi = book.locations.cfiFromPercentage(Math.min(1, Math.max(0, props.startPct)))
           if (cfi) startTarget = cfi
         }
       } catch (e) {
-        /* 回退到从头打开 */
+        /* 定位表还没准备好：等后台生成完再定位 */
       }
     }
     try {
@@ -964,6 +885,7 @@ onMounted(async () => {
     } catch (e) {
       // 定位失败也要把书打开，从第一章开始，别停在白屏
       if (!startTarget) throw e
+      startTarget = undefined
       await rendition.display()
     }
     disableTrim()
@@ -971,8 +893,6 @@ onMounted(async () => {
     // 首屏沿用 epub.js 默认的 500px 填充范围快速出来，之后再把预载范围调大
     tuneContinuous()
     if (startTarget) setTimeout(() => alignToTarget(startTarget), 260)
-    // 章节内读到哪儿，按上次存的百分比再校准一次
-    if (props.startPct > 0.005) setTimeout(() => alignByPct(), 400)
     book.loaded.navigation
       .then((nav) => emit('toc', flattenToc(nav.toc)))
       .catch(() => emit('toc', []))
@@ -996,7 +916,7 @@ onMounted(async () => {
       }
     }
     // 开发期调试钩子：方便用 CDP 检查滚动/定位行为，生产构建不会保留
-    if (import.meta.env.DEV) window.__rd = { book, rendition, pctFromScroll, chapterCap }
+    if (import.meta.env.DEV) window.__rd = { book, rendition, locationPercent }
     if (!destroyed) emit('ready')
     // 首屏出来后趁用户在读第一屏，把预载范围补齐（后面几章提前排好，滚到章末不卡）
     setTimeout(() => {
@@ -1013,14 +933,37 @@ onMounted(async () => {
       await book.ready
       if (destroyed) return
       if (!cachedLocations) {
-        await book.locations.generate(1200)
+        // epub.js 默认每章之间空等 100ms（几十章就要好几秒），这段时间百分比只能空着；
+        // 解析本身很快，缩到 10ms 让定位表尽快可用（只跑一次，之后直接读缓存）
+        try {
+          book.locations.pause = 10
+        } catch (e) {
+          /* ignore */
+        }
+        await book.locations.generate(1000)
         if (destroyed) return
         saveLocations()
       }
+      // 只有百分比、又没有缓存定位表可反查的旧记录：等定位表出来再按真实位置打开一次
+      if (!startTarget && props.startPct > 0.005 && !userInteracted) {
+        try {
+          const cfi = book.locations.cfiFromPercentage(Math.min(1, Math.max(0, props.startPct)))
+          if (cfi) {
+            startTarget = cfi
+            await displayAt(cfi)
+            if (!destroyed) setTimeout(() => alignToTarget(cfi), 260)
+          }
+        } catch (e) {
+          /* 定位失败就留在开头 */
+        }
+      }
       const cur = rendition && rendition.currentLocation()
-      if (cur) emitProgress(cur)
+      if (cur) {
+        lastProgressAt = 0
+        emitProgress(cur)
+      }
     } catch (e) {
-      /* locations 失败不影响阅读，已回退到脊索引 */
+      /* locations 失败不影响阅读，百分比等下次再校准 */
     }
   } catch (e) {
     emit('error', e)
