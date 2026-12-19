@@ -1,11 +1,11 @@
 {
   "name": "bookgather-mobile-compat",
-  "version": "1.5.57",
-  "androidVersionCode": 10,
+  "version": "1.5.58",
+  "androidVersionCode": 11,
   "androidCurrentNotes": [
-    "新增：Android 4.4.2 老设备可用——设备自带内核太旧（系统 WebView 低于 Chrome 64）时自动启用内置 Chromium 53 内核，界面和功能与新版一致",
-    "优化：老设备小内存下更新 App 改为原生下载并校验安装包，不再把整包塞进浏览器内存",
-    "修复：老设备上的阅读进度、续读位置、下拉刷新等与新版保持一致",
+    "修复：EPUB 带插图时下滑看新内容会「刷新」跳一下——现在章节排版前就按正文宽度把每张插图的大小定好，图片加载完不再把正文顶走，滑到图文页时已经是最终版面",
+    "修复：插图正好在屏幕最上沿时偶尔往回跳一点点",
+    "老设备（Android 4.4.2 / 内置 Chromium 53 内核）同样生效",
     "普通用户隐藏实体书，汇总页改显示自己的阅读记录；独立安装包，可与标准版同时安装"
   ],
   "androidReleaseNotes": [

@@ -138,6 +138,9 @@ function hookThemeBeforeLoad() {
   if (!book || !book.spine || !book.spine.hooks || !book.spine.hooks.content || book.__rdThemeHook) return
   book.__rdThemeHook = true
   book.spine.hooks.content.register((doc) => injectThemeStyle(doc))
+  // 章节解析完、进 iframe 排版前就把插图该占的格子写好（见 reserveImageSizes），
+  // 这样第一次排版就是最终版面，后面图片解码完也不再伸缩。
+  book.spine.hooks.content.register((doc, section) => reserveImageSizes(doc, section))
 }
 
 /** 改字号/行距/边距/主题：刷新已显示章节；还没显示（已回收）的章节同步更新缓存的 XHTML 文档 */
@@ -155,6 +158,173 @@ function applyTheme() {
     }
   } catch (e) {
     /* ignore */
+  }
+}
+
+/* ---------- 插图尺寸预判：第一次排版就把插图位置占好 ----------
+   EPUB 里的 <img> 基本不写宽高，正文宽度 100% 也只有图片自己解码完才知道占多高。
+   于是每次滑到新章节、或本章里有插图还没解码完时，图片先按 0 高排版，加载完
+   一下把整章撑高几百像素——正在读的正文被整体推下去，看起来就是「下滑时页面
+   刷新了一下」，有时还跳过中间插图直接看到后面的文字。位置补偿（watchGrowth）
+   只能在事后把滚动条拉回来，做不到完全不闪。
+   这里改成在章节解析后、进 iframe 排版前，从书里图片的文件头读出像素宽高，按
+   正文可见宽度算出显示尺寸直接写进内联 style——区块大小第一次排版就定死，图片
+   解码前后完全一致，章节滚到眼前时早已是按最终版面排好的。 */
+const imgDimCache = new Map()
+
+/** 从图片文件头读像素宽高：PNG / GIF / BMP / WebP / JPEG，不整张解码 */
+function readImageSize(buf) {
+  if (!buf) return null
+  const u = new Uint8Array(buf)
+  const dv = new DataView(buf)
+  try {
+    // PNG: 8 字节签名 + IHDR
+    if (u.length > 24 && u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4e && u[3] === 0x47) {
+      return { w: dv.getUint32(16), h: dv.getUint32(20) }
+    }
+    // GIF: 逻辑屏幕宽高在 6..9
+    if (u.length > 10 && u[0] === 0x47 && u[1] === 0x49 && u[2] === 0x46) {
+      return { w: u[6] | (u[7] << 8), h: u[8] | (u[9] << 8) }
+    }
+    // BMP: BITMAPINFOHEADER
+    if (u.length > 26 && u[0] === 0x42 && u[1] === 0x4d) {
+      return { w: dv.getInt32(18, true), h: Math.abs(dv.getInt32(22, true)) }
+    }
+    // WebP: RIFF....WEBP + VP8 / VP8L / VP8X
+    if (u.length > 30 && u[0] === 0x52 && u[1] === 0x49 && u[2] === 0x46 && u[3] === 0x46 && u[8] === 0x57 && u[9] === 0x45 && u[10] === 0x42 && u[11] === 0x50) {
+      const fmt = String.fromCharCode(u[12], u[13], u[14], u[15])
+      if (fmt === 'VP8 ') return { w: dv.getUint16(26, true) & 0x3fff, h: dv.getUint16(28, true) & 0x3fff }
+      if (fmt === 'VP8L') {
+        const b = dv.getUint32(21, true)
+        return { w: (b & 0x3fff) + 1, h: ((b >> 14) & 0x3fff) + 1 }
+      }
+      if (fmt === 'VP8X') {
+        return { w: (u[24] | (u[25] << 8) | (u[26] << 16)) + 1, h: (u[27] | (u[28] << 8) | (u[29] << 16)) + 1 }
+      }
+    }
+    // JPEG: 逐段找 SOFn（跳过 EXIF/ICC 等段）
+    if (u.length > 4 && u[0] === 0xff && u[1] === 0xd8) {
+      let i = 2
+      while (i + 9 < u.length) {
+        if (u[i] !== 0xff) { i++; continue }
+        const m = u[i + 1]
+        if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue }
+        const len = (u[i + 2] << 8) | u[i + 3]
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+          return { w: (u[i + 7] << 8) | u[i + 8], h: (u[i + 5] << 8) | u[i + 6] }
+        }
+        if (len < 2) break
+        i += 2 + len
+      }
+    }
+  } catch (e) {
+    /* 头解析失败就当未知尺寸 */
+  }
+  return null
+}
+
+/** 取一张图（blob 地址）的像素宽高，结果缓存；失败/超时给 null 退回旧逻辑 */
+function imgDims(url) {
+  if (imgDimCache.has(url)) return Promise.resolve(imgDimCache.get(url))
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (v) => {
+      if (done) return
+      done = true
+      imgDimCache.set(url, v)
+      resolve(v)
+    }
+    try {
+      const xhr = new XMLHttpRequest()
+      xhr.open('GET', url, true)
+      xhr.responseType = 'arraybuffer'
+      xhr.onload = () => finish(readImageSize(xhr.response))
+      xhr.onerror = () => finish(null)
+      xhr.send()
+      setTimeout(() => {
+        try { if (!done) xhr.abort() } catch (e) { /* ignore */ }
+        finish(null)
+      }, 1800)
+    } catch (e) {
+      finish(null)
+    }
+  })
+}
+
+/** 正文可见宽度：与 epub.js contents.size 一致——容器宽，body 左右各留 宽/12 */
+function textBoxWidth() {
+  const w = host.value && host.value.clientWidth ? host.value.clientWidth : window.innerWidth || 0
+  return w > 0 ? (w * 5) / 6 : 0
+}
+
+/** 把 img 框成「按正文宽度缩放后的实际尺寸」，保留书里原有内联样式里其它声明 */
+function setImgBox(img, d, textW) {
+  if (!d || !(d.w > 0) || !(d.h > 0) || !(textW > 0)) return
+  const w = Math.min(d.w, textW)
+  const h = Math.round((w * d.h) / d.w)
+  let keep = (img.getAttribute('style') || '').replace(/(^|;)\s*(width|height)\s*:[^;]*/gi, '')
+  keep = keep.replace(/^;+|;+$/g, '').trim()
+  img.setAttribute('style', (keep ? keep.replace(/;$/, '') + ';' : '') + 'width:' + Math.round(w * 100) / 100 + 'px;height:' + h + 'px')
+}
+
+/** 给章节文档里的每张插图定好尺寸；onlyCached=true 时只用已量过的图（同步改样式） */
+function sizeImagesInDoc(doc, section, textW, onlyCached) {
+  const res = book && book.resources
+  if (!doc || !section || !res || !res.replacementUrls || !res.replacementUrls.length || !(textW > 0)) return null
+  let rel
+  try {
+    // 和 epub.js 把正文里的图片地址换成 blob 用的是同一套相对路径，按下标能对上
+    rel = res.relativeTo(section.url)
+  } catch (e) {
+    return null
+  }
+  let imgs
+  try {
+    imgs = doc.getElementsByTagName('img')
+  } catch (e) {
+    return null
+  }
+  const jobs = []
+  for (let i = 0; i < imgs.length; i++) {
+    const img = imgs[i]
+    let src = ''
+    try { src = img.getAttribute('src') || '' } catch (e) { src = '' }
+    if (!src) continue
+    const idx = rel.indexOf(src)
+    if (idx < 0) continue
+    const url = res.replacementUrls[idx]
+    if (!url || typeof url !== 'string') continue
+    if (imgDimCache.has(url)) {
+      setImgBox(img, imgDimCache.get(url), textW)
+    } else if (!onlyCached) {
+      jobs.push(imgDims(url).then((d) => { if (d) setImgBox(img, d, textW) }))
+    }
+  }
+  return jobs
+}
+
+/** 章节点进 iframe 之前调用（hook 返回 Promise，epub.js 会等它再序列化/排版） */
+function reserveImageSizes(doc, section) {
+  try {
+    const jobs = sizeImagesInDoc(doc, section, textBoxWidth(), false)
+    if (jobs && jobs.length) return Promise.all(jobs)
+  } catch (e) {
+    /* ignore */
+  }
+  return undefined
+}
+
+/** 旋转屏幕/改窗口宽度后，缓存的章节文档也要按新宽度更新插图尺寸，否则会变形 */
+function restyleCachedImageSizes() {
+  const textW = textBoxWidth()
+  if (!(textW > 0)) return
+  for (const s of spineItems()) {
+    if (!s || !s.document) continue
+    try {
+      sizeImagesInDoc(s.document, s, textW, true)
+    } catch (e) {
+      /* ignore */
+    }
   }
 }
 
@@ -564,8 +734,10 @@ function watchGrowth(contents) {
   const ro = new ResizeObserver(() => {
     const c = scroller()
     if (destroyed || !c) return
-    // 这一章在滚动容器里的绝对顶部
-    const base = fe.getBoundingClientRect().top + c.scrollTop
+    // 这一章在滚动容器里的绝对顶部。
+    // 注意坐标要减掉滚动容器自己的 top：阅读区上面还有工具栏（宿主容器不是从屏幕 0 开始），
+    // 不减的话会多算一个工具栏高度，靠近视口顶边、还没滚出去的插图也会被当成「在上方」补位。
+    const base = fe.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop
     let push = 0
 
     for (const img of doc.querySelectorAll('img')) {
@@ -860,6 +1032,8 @@ function applyResize() {
   const c = rendition.manager && rendition.manager.container
   const beforeMax = c ? c.scrollHeight - c.clientHeight : 0
   const ratio = c && beforeMax > 0 ? c.scrollTop / beforeMax : 0
+  // 缓存的章节文档里插图是按旧宽度定的尺寸，先按新宽度改好再重排
+  restyleCachedImageSizes()
   rendition.resize(w, h)
   if (c && beforeMax > 0) {
     // 重排后按比例回到原位置，旋转屏幕/缩放后不会跳到别处
