@@ -53,6 +53,11 @@ onMounted(() => {
   setTimeout(report, 60)
 })
 
+function flush() {
+  clearTimeout(timer)
+  if (total()) report()
+}
+
 onBeforeUnmount(() => {
   clearTimeout(timer)
   if (ro) ro.disconnect()
@@ -60,6 +65,7 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  flush,
   scrollBy: (dir, instant = false) => {
     if (!scroller.value) return
     scroller.value.scrollBy({ top: dir * scroller.value.clientHeight * 0.95, behavior: instant ? 'auto' : 'smooth' })

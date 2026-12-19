@@ -32,6 +32,7 @@ const showImport = ref(false)
 const importMode = ref('menu')
 const selected = ref(null)
 const readerBook = ref(null)
+const readerRef = ref(null)
 const status = ref('')
 const updateInfo = ref(null)
 const updating = ref(false)
@@ -361,16 +362,21 @@ function openReader(book) {
 
 function onReaderProgress(p) {
   if (!readerBook.value) return
-  const pct = Math.round((p && p.pct ? p.pct : 0) * 10000) / 100
+  // 阅读器有时只报位置、还没算出百分比（EPUB 定位表生成中）：沿用上一次的百分比，
+  // 不要当成 0% 写回去，否则好不容易读到的进度会被清零
+  const hasPct = !!(p && typeof p.pct === 'number' && isFinite(p.pct))
+  const prevPct = Number(readerBook.value.progress || 0)
+  const pct = hasPct ? Math.round(Math.min(1, Math.max(0, p.pct)) * 10000) / 100 : prevPct
   const prevStatus = String(readerBook.value.status || '').trim()
   // 读到有进度就补上「在读」，电脑端也能看到；读完记「已读」，手动标过的状态不动
   const nextStatus = statusForProgress(prevStatus, pct)
+  const loc = p && p.loc ? p.loc : (readerBook.value.progress_location || null)
   const record = {
     ...readerBook.value,
     progress: pct,
     status: nextStatus,
     progress_at: new Date().toISOString(),
-    progress_location: (p && p.loc) || null
+    progress_location: loc
   }
   // 状态跟着进度变了，要额外走一次书目同步，光推进度不会带上 status
   if (nextStatus !== prevStatus) record.statusTouched = true
@@ -408,6 +414,13 @@ async function persistProgress() {
 }
 
 async function closeReader() {
+  // 退出前先让阅读器把最后一段滚动/页码立刻交出来（它们的上报和落盘原本都有防抖，
+  // 滑完马上返回时最后几百毫秒的位置会丢，下次进来就回到更早的位置）
+  try {
+    if (readerRef.value && readerRef.value.flush) readerRef.value.flush()
+  } catch (e) {
+    /* ignore */
+  }
   clearInterval(readingTimer)
   flushReadingSeconds()
   clearTimeout(progressTimer)
@@ -415,6 +428,22 @@ async function closeReader() {
   readerBook.value = null
   await reload()
   doSync(false)
+}
+
+/** 切后台/被系统收走前先把当前位置落盘，别等防抖定时器 */
+function flushReading() {
+  if (!readerBook.value) return
+  try {
+    if (readerRef.value && readerRef.value.flush) readerRef.value.flush()
+  } catch (e) {
+    /* ignore */
+  }
+  clearTimeout(progressTimer)
+  persistProgress()
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') flushReading()
 }
 
 /** 统一返回入口：原生返回键与边缘手势都走这里；返回 false 表示已在首页 */
@@ -464,9 +493,27 @@ function isAtTop(el) {
   return !se || se.scrollTop <= 0
 }
 
+/**
+ * 从手指按到的元素一路往上查：任何一层能滚的容器只要不在顶部，就不算「在顶部」。
+ * 手机上真正滚动的不一定是我们记的 main.content（老 WebView 可能整个页面在滚），
+ * 只看 main.scrollTop 的话，列表已经滚到中间也会被当成在顶部、一下拉就刷新。
+ */
+function ancestorsAtTop(target) {
+  let node = target
+  while (node && node !== document.documentElement && node !== document.body) {
+    if (node.nodeType === 1 && node.scrollTop > 0 && node.scrollHeight > node.clientHeight + 2) return false
+    node = node.parentElement || node.parentNode || null
+  }
+  const se = document.scrollingElement || document.documentElement
+  if (se && se.scrollTop > 0) return false
+  if (document.body && document.body.scrollTop > 0) return false
+  return true
+}
+
 function onTouchStart(e) {
   const el = scroller.value
-  if (!el || refreshing.value || !isAtTop(el)) return
+  if (!el || refreshing.value || !isAtTop(el) || !ancestorsAtTop(e.target)) return
+  if (!e.touches || e.touches.length !== 1) return
   pullStart = { y: e.touches[0].clientY, x: e.touches[0].clientX }
 }
 
@@ -474,7 +521,7 @@ function onTouchMove(e) {
   if (!pullStart) return
   const el = scroller.value
   // 拖动过程中列表已经滚下去了（或页面本身在滚动）：交还给原生滚动，不再拦成刷新
-  if (!el || el.scrollTop > 0) {
+  if (!el || el.scrollTop > 0 || !ancestorsAtTop(e.target)) {
     pullStart = null
     pullHeight.value = 0
     return
@@ -564,6 +611,7 @@ onMounted(async () => {
   if (authed.value) doSync(false)
   else status.value = '请先登录账号'
   window.addEventListener('booklib-auth-expired', onAuthExpired)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   const info = await checkUpdate()
   if (info) updateInfo.value = info
 
@@ -611,6 +659,7 @@ async function handleLogout() {
 
 onBeforeUnmount(() => {
   window.removeEventListener('booklib-auth-expired', onAuthExpired)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   if (navObserver) navObserver.disconnect()
   else window.removeEventListener('resize', measureNav)
   document.removeEventListener('touchstart', onEdgeStart)
@@ -838,7 +887,7 @@ onBeforeUnmount(() => {
       @saved="reload(); refresh()"
     />
 
-    <Reader v-if="readerBook" :book="readerBook" @close="closeReader" @progress="onReaderProgress" />
+    <Reader v-if="readerBook" ref="readerRef" :book="readerBook" @close="closeReader" @progress="onReaderProgress" />
 
     <ConfirmDialog />
 

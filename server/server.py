@@ -3141,34 +3141,24 @@ class Handler(BaseHTTPRequestHandler):
                     location = item.get("location")
                     if location is not None and not isinstance(location, str):
                         location = json.dumps(location, ensure_ascii=False)
+                    if isinstance(location, str) and not location.strip():
+                        location = None
                     existing = db.execute(
                         "SELECT percentage, location, updated_at FROM user_progress WHERE user_id=? AND book_id=?",
                         (uid, bid),
                     ).fetchone()
                     old_ts = (existing["updated_at"] or "") if existing else ""
-                    # updated_at 记录「最近一次看过」的时间：哪怕只是重新打开、
-                    # 进度没变，也要往前推（取较大值，避免离线旧队列把时间拨回去）。
-                    if old_ts and str(ts) < old_ts:
-                        ts = old_ts
-                    # 进度以「读得最远」为准，不用更新时间判断：短进度不能覆盖长进度。
-                    # 只有上报进度更大，或进度相同但阅读位置有变化时，才更新进度/位置；
-                    # 否则只刷新最近阅读时间（updated_at）。
-                    if existing:
-                        old_pct = float(existing["percentage"] or 0)
-                        old_loc = existing["location"]
-                        if pct < old_pct or (pct == old_pct and (location or None) == (old_loc or None)):
-                            if ts != old_ts:
-                                db.execute(
-                                    "UPDATE user_progress SET updated_at=? WHERE user_id=? AND book_id=?",
-                                    (ts, uid, bid),
-                                )
-                            applied.append(bid)  # 未采纳但已处理，让客户端清掉队列
-                            continue
+                    # 进度保存的是「最近一次读到的位置」，不是「读得最远」：
+                    # 用户可以往回翻、重读前面的章节，百分比和位置都必须跟着退回真实位置。
+                    # 唯一要防的是离线补传的旧队列把新位置盖掉：时间戳比库里旧的直接忽略。
+                    if existing and old_ts and str(ts) < old_ts:
+                        applied.append(bid)  # 旧数据不采纳，但算已处理，让客户端清掉队列
+                        continue
                     db.execute(
                         "INSERT INTO user_progress(user_id,book_id,percentage,location,updated_at) VALUES(?,?,?,?,?) "
                         "ON CONFLICT(user_id,book_id) DO UPDATE SET percentage=excluded.percentage,"
                         "location=excluded.location,updated_at=excluded.updated_at",
-                        (uid, bid, max(pct, float(existing["percentage"] or 0)) if existing else pct, location, ts),
+                        (uid, bid, pct, location, str(ts)),
                     )
                     applied.append(bid)
                 db.commit()

@@ -117,9 +117,12 @@ function parseLoc(raw) {
       let pct = Number(o.percentage)
       if (!isFinite(pct)) pct = null
       else pct = pct > 1 ? Math.min(1, pct / 100) : Math.max(0, pct)
-      return { loc: href, pct }
+      // PDF/漫画这类按页读的格式：位置就是页码（App 自己写的 {"pdfPage":N}）
+      let page = Number(o.pdfPage)
+      if (!isFinite(page) || page < 1) page = 0
+      return { loc: href, pct, page }
     } catch (e) {
-      return { loc: '', pct: null }
+      return { loc: '', pct: null, page: 0 }
     }
   }
   if (/\.(x?html?|htm)$/i.test(s)) return { loc: s, pct: null }
@@ -127,15 +130,19 @@ function parseLoc(raw) {
 }
 
 const remote = parseLoc(props.book.progress_location)
-// 本机记录优先，其次用服务端同步回来的阅读位置（跨端续读）
-const startLoc = saved.loc || remote.loc || ''
-const startPage = saved.page || 0
+// 位置以「最近一次阅读」为准：本机 localStorage 记录和服务端同步回来的记录比时间戳，
+// 谁更新用谁的。以前无条件信本机记录：旧版本写坏的值（或别处读得更新）会一直压着新位置。
+const remoteAt = Date.parse(props.book.progress_at || '') || 0
+const savedAt = Number(saved.at) || 0
+const savedHasPos = !!(saved.loc || saved.page || typeof saved.pct === 'number')
+const useSaved = savedHasPos && (!remoteAt || savedAt >= remoteAt)
+const startLoc = (useSaved ? saved.loc : remote.loc) || ''
+const startPage = (useSaved ? saved.page : remote.page) || 0
+const startPctRaw = useSaved ? saved.pct : (typeof remote.pct === 'number' ? remote.pct : saved.pct)
 const startPct =
-  typeof saved.pct === 'number'
-    ? saved.pct
-    : typeof remote.pct === 'number'
-      ? remote.pct
-      : Math.min(1, Math.max(0, Number(props.book.progress || 0) / 100))
+  typeof startPctRaw === 'number' && isFinite(startPctRaw)
+    ? Math.min(1, Math.max(0, startPctRaw))
+    : Math.min(1, Math.max(0, Number(props.book.progress || 0) / 100))
 
 // 打开前先按上次存下的位置占住进度与页数显示，渲染器上报真实位置后再覆盖。
 // 以前这里只靠 progressFloor 兜底，续读一旦落偏，进度条就会一直停在旧数字上。
@@ -202,14 +209,19 @@ function onProgress(p) {
   // 以前有个「刚打开 900ms 内、或百分比低于上次记录就先丢掉」的守卫：
   // 续读落到更靠前的位置（或从目录重读）后，后面的进度一直被丢掉，
   // 进度条停在旧数字、退出时又把旧数字写回去，就是「才看到目录却显示 5.2%」。
-  if (typeof p.pct === 'number' && isFinite(p.pct)) {
-    progress.value = Math.min(1, Math.max(0, p.pct))
-  }
+  const hasPct = typeof p.pct === 'number' && isFinite(p.pct)
+  if (hasPct) progress.value = Math.min(1, Math.max(0, p.pct))
   if (p.page) pageInfo.value = { page: p.page, total: p.total || pageInfo.value.total }
   else if (p.total) pageInfo.value = { page: pageInfo.value.page, total: p.total }
   if (p.loc) lastLoc = p.loc
+  // 按页读的 PDF/漫画：把页码也当位置存下来，跨端/清缓存后才能回到那一页
+  else if (p.page) lastLoc = JSON.stringify({ pdfPage: p.page })
   savePos()
-  emit('progress', { pct: progress.value, loc: lastLoc || null })
+  const payload = { loc: lastLoc || null }
+  // 百分比还没算出来（EPUB 定位表生成中）就先不报百分比，只报位置；
+  // 上层会沿用上一次的百分比，别把旧数字/0 写回去
+  if (hasPct || p.page) payload.pct = progress.value
+  emit('progress', payload)
 }
 
 /** 阅读器内部渲染失败：一定要露出来，不能留白屏 */
@@ -579,6 +591,24 @@ onBeforeUnmount(() => {
   persistPos()
   revokePages(pages.value)
 })
+
+/**
+ * 退出/切后台前调用：让各渲染器把还在防抖里的最后位置立刻上报，
+ * 并把本机位置记录同步落盘。App 的 closeReader 会先调它再保存进度。
+ */
+function flush() {
+  for (const target of [epubRef.value, pdfRef.value, cbzRef.value]) {
+    try {
+      if (target && target.flush) target.flush()
+    } catch (e) {
+      /* 单个渲染器 flush 失败不影响其它 */
+    }
+  }
+  clearTimeout(saveTimer)
+  persistPos()
+}
+
+defineExpose({ flush })
 </script>
 
 <template>
@@ -684,6 +714,7 @@ onBeforeUnmount(() => {
         :buffer="buffer"
         :settings="settings"
         :start-page="startPageEff"
+        :start-pct="startPctEff"
         @progress="onProgress"
         @toggle="onTapZone"
         @select="onSelect"

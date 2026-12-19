@@ -447,6 +447,25 @@ async function displayAt(target) {
   }
 }
 
+/**
+ * 续读对位：display(cfi) 在连续滚动里只保证把那章加进来，落点要等章节排版、
+ * 高度稳定后再按目标 CFI 对一次。老设备上首屏排版慢，单次 260ms 经常还没量到
+ * 就跳过（或被插入的上一章顶走），所以在用户动手之前多对几次，直到位置稳住。
+ */
+let alignTimer = 0
+function scheduleAlign(target) {
+  clearTimeout(alignTimer)
+  if (!target) return
+  let tries = 0
+  const step = () => {
+    if (destroyed || userInteracted || !target) return
+    alignToTarget(target)
+    tries += 1
+    if (tries < 6) alignTimer = setTimeout(step, tries === 1 ? 420 : 620)
+  }
+  alignTimer = setTimeout(step, 200)
+}
+
 function alignToTarget(target) {
   if (userInteracted || !target || !book || !rendition) return
   const section = book.spine.get(target)
@@ -733,6 +752,20 @@ function emitProgress(loc) {
   emit('progress', payload)
 }
 
+/** 退出/切后台前立刻把当前位置交给上层（不等 relocated / 滚动防抖） */
+function flush() {
+  if (destroyed || !rendition) return
+  try {
+    const loc = rendition.location
+    if (loc && loc.start && loc.start.cfi) {
+      lastProgressAt = 0
+      emitProgress(loc)
+    }
+  } catch (e) {
+    /* ignore */
+  }
+}
+
 let scrollTimer = 0
 let lastScrollAt = 0
 function onScroll() {
@@ -892,7 +925,7 @@ onMounted(async () => {
     lightenLocate()
     // 首屏沿用 epub.js 默认的 500px 填充范围快速出来，之后再把预载范围调大
     tuneContinuous()
-    if (startTarget) setTimeout(() => alignToTarget(startTarget), 260)
+    if (startTarget) scheduleAlign(startTarget)
     book.loaded.navigation
       .then((nav) => emit('toc', flattenToc(nav.toc)))
       .catch(() => emit('toc', []))
@@ -934,9 +967,9 @@ onMounted(async () => {
       if (destroyed) return
       if (!cachedLocations) {
         // epub.js 默认每章之间空等 100ms（几十章就要好几秒），这段时间百分比只能空着；
-        // 解析本身很快，缩到 10ms 让定位表尽快可用（只跑一次，之后直接读缓存）
+        // 解析本身很快，直接不等待（pause=0）让定位表尽快可用（只跑一次，之后直接读缓存）
         try {
-          book.locations.pause = 10
+          book.locations.pause = 0
         } catch (e) {
           /* ignore */
         }
@@ -951,7 +984,7 @@ onMounted(async () => {
           if (cfi) {
             startTarget = cfi
             await displayAt(cfi)
-            if (!destroyed) setTimeout(() => alignToTarget(cfi), 260)
+            if (!destroyed) scheduleAlign(cfi)
           }
         } catch (e) {
           /* 定位失败就留在开头 */
@@ -977,6 +1010,7 @@ watch(
 
 onBeforeUnmount(() => {
   destroyed = true
+  clearTimeout(alignTimer)
   clearTimeout(resizeTimer)
   clearTimeout(scrollTimer)
   if (observer) observer.disconnect()
@@ -1019,6 +1053,7 @@ function getChapterText() {
 
 defineExpose({
   getChapterText,
+  flush,
   // 必须把 instant 透传下去：父组件翻页时是先盖遮罩再瞬时跳位置，
   // 如果这里吞掉参数就会退回平滑滚动，看起来又是「内容滑上滑下」。
   next: (instant) => pageBy(1, instant),

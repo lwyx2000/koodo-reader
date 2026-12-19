@@ -91,8 +91,12 @@ export async function syncNow() {
     const mine = local.get(book.id)
     if (pendingIds.has(book.id)) continue
     if (mine && (mine.updated_at || '') > (book.updated_at || '')) continue
-    // 进度以「读得最远」为准：服务端书目覆盖下来时，别用较短的进度倒退本机记录。
-    if (mine && Number(mine.progress || 0) > Number(book.progress || 0)) {
+    // 阅读进度是「最近一次读到的位置」，不是读得最远：谁的最后阅读时间更新用谁的。
+    if (
+      mine &&
+      String(mine.progress_at || '') > String(book.progress_at || '') &&
+      String(mine.progress_at || '')
+    ) {
       book.progress = mine.progress
       book.progress_at = mine.progress_at
       book.progress_location = mine.progress_location
@@ -111,20 +115,17 @@ export async function syncNow() {
     for (const item of progressRes.progress || []) {
       const mine = await getBook(item.book_id)
       if (!mine || mine.deleted) continue
-      // 进度以「读得最远」为准：服务端进度不如本机时不覆盖百分比/位置；
-      // 但 progress_at 代表最近一次看过的时间，只要服务端更新就同步过来（影响书架排序）。
-      const remotePct = Math.round(Number(item.percentage || 0) * 100) / 100
-      const localPct = Number(mine.progress || 0)
-      const pctAdvanced = remotePct > localPct
+      // 进度以「最近一次阅读」为准：服务端这条进度比本机新就整条采纳（百分比和位置一起换），
+      // 往回重读时百分比/位置都要能跟着退回真实位置；时间不比本机新的当作旧数据跳过。
       const remoteAt = String(item.updated_at || '')
-      const readAtNewer = remoteAt > String(mine.progress_at || '')
-      if (!pctAdvanced && !readAtNewer) continue
+      if (!remoteAt || remoteAt <= String(mine.progress_at || '')) continue
+      const remotePct = Math.round(Number(item.percentage || 0) * 100) / 100
       await saveBook(
         {
           ...mine,
-          progress: pctAdvanced ? remotePct : localPct,
-          progress_at: readAtNewer ? remoteAt : (mine.progress_at || remoteAt),
-          progress_location: pctAdvanced ? (item.location || null) : (mine.progress_location || null)
+          progress: remotePct,
+          progress_at: remoteAt,
+          progress_location: item.location || null
         },
         false
       )

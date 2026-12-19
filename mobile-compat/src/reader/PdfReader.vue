@@ -11,7 +11,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 const props = defineProps({
   buffer: { type: [ArrayBuffer, Object], required: true },
   settings: { type: Object, required: true },
-  startPage: { type: Number, default: 0 }
+  startPage: { type: Number, default: 0 },
+  // 老记录/别的阅读器只留了百分比（没有页码位置）：按总页数换算成页码再定位
+  startPct: { type: Number, default: 0 }
 })
 const emit = defineEmits(['progress', 'toggle', 'ready', 'error', 'next', 'prev'])
 
@@ -201,6 +203,10 @@ async function load() {
     if (props.startPage > 0 && props.startPage <= total.value) {
       current.value = props.startPage
       setTimeout(() => scrollToPage(props.startPage, false), 60)
+    } else if (props.startPct > 0.005 && total.value > 1) {
+      const page = Math.min(total.value, Math.max(1, Math.round(props.startPct * (total.value - 1)) + 1))
+      current.value = page
+      setTimeout(() => scrollToPage(page, false), 60)
     }
     emit('ready')
     emitProgress(current.value)
@@ -213,6 +219,12 @@ function emitProgress(page) {
   const n = Math.max(1, total.value)
   const pct = n > 1 ? Math.min(1, Math.max(0, (page - 1) / (n - 1))) : 0
   emit('progress', { pct, page, total: total.value })
+}
+
+/** 退出/切后台前立刻上报当前页，别等滚动防抖 */
+function flush() {
+  clearTimeout(scrollTimer)
+  if (total.value > 0) emitProgress(current.value)
 }
 
 function setZoom(next) {
@@ -296,6 +308,7 @@ async function getChapterText() {
 
 defineExpose({
   getChapterText,
+  flush,
   next: (instant) => scrollByView(1, instant),
   prev: (instant) => scrollByView(-1, instant),
   scrollBy: scrollByView,
