@@ -197,6 +197,7 @@ final class PdfReaderScreen extends FrameLayout {
                             fd = pfd;
                             pageCount = n;
                             state = ST_READY;
+                            pageView.invalidate();
                             resolveStart();
                         }
                     });
@@ -283,6 +284,10 @@ final class PdfReaderScreen extends FrameLayout {
                                 pageBitmap = fbm;
                                 renderW = fbm.getWidth();
                                 renderH = fbm.getHeight();
+                                // 关键：位图渲染好后必须主动请求重绘。之前只赋值不 invalidate，
+                                // 界面会一直停在「正在渲染第 X 页」，直到用户点返回/翻页触发
+                                // afterTurn() 里的 invalidate 才画出来——看起来就像卡住。
+                                pageView.invalidate();
                             } else if (fbm != null) {
                                 fbm.recycle();
                             }

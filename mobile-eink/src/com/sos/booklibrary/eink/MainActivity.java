@@ -61,10 +61,6 @@ public class MainActivity extends Activity {
         navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setBackgroundColor(Util.PAPER_RAISED);
-        View divider = new View(this);
-        divider.setBackgroundColor(Util.LINE);
-        navBar.addView(divider, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Util.dp(this, 1))));
 
         tabBooks = navTab("电子书");
         tabBooks.setOnClickListener(new View.OnClickListener() {
@@ -75,6 +71,12 @@ public class MainActivity extends Activity {
             public void onClick(View v) { showSettings(); }
         });
         navBar.addView(tabBooks, new LinearLayout.LayoutParams(0, Util.dp(this, 54), 1f));
+        // 竖直分隔线：宽度必须是固定 1dp。之前用 MATCH_PARENT 宽度，在横向
+        // LinearLayout 里会占满整行，把后面两个 tab 完全挤出屏幕，所以看不到导航。
+        View divider = new View(this);
+        divider.setBackgroundColor(Util.LINE);
+        navBar.addView(divider, new LinearLayout.LayoutParams(
+                Math.max(1, Util.dp(this, 1)), Util.dp(this, 30)));
         navBar.addView(tabMe, new LinearLayout.LayoutParams(0, Util.dp(this, 54), 1f));
     }
 

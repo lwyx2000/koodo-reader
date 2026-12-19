@@ -346,6 +346,7 @@ final class ShelfScreen {
         final TextView ph;
         final ImageView img;
         final TextView badge;
+        final TextView fmt;
         final TextView titleTv;
         final TextView authorTv;
         String boundKey = "";
@@ -381,6 +382,19 @@ final class ShelfScreen {
             blp.rightMargin = Util.dp(act, 6);
             blp.bottomMargin = Util.dp(act, 6);
             coverWrap.addView(badge, blp);
+
+            // 格式角标：像 web 版那样在封面上标出 EPUB / PDF / TXT。
+            // 墨水屏彩色无意义，统一用深墨底 + 浅字，保证对比度。
+            fmt = Util.text(act, "", 10, Util.PAPER_RAISED, true);
+            fmt.setBackground(Util.round(Util.INK, 0, 0, 6, act));
+            fmt.setPadding(Util.dp(act, 6), Util.dp(act, 2), Util.dp(act, 6), Util.dp(act, 2));
+            fmt.setVisibility(View.GONE);
+            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            flp.gravity = Gravity.TOP | Gravity.START;
+            flp.leftMargin = Util.dp(act, 6);
+            flp.topMargin = Util.dp(act, 6);
+            coverWrap.addView(fmt, flp);
             addView(coverWrap);
 
             titleTv = Util.text(act, "", 13, Util.INK_STRONG, false);
@@ -400,6 +414,13 @@ final class ShelfScreen {
             String au = b.author.length() > 0 ? b.author : (b.publisher.length() > 0 ? b.publisher : " ");
             authorTv.setText(au);
             ph.setText(b.title);
+            String ext = b.ext();
+            if (ext.length() > 0) {
+                fmt.setText(ext.toUpperCase(Locale.US));
+                fmt.setVisibility(View.VISIBLE);
+            } else {
+                fmt.setVisibility(View.GONE);
+            }
             if (b.progress > 0.5) {
                 badge.setVisibility(View.VISIBLE);
                 badge.setText(String.format(Locale.US, "%.0f%%", b.progress));
