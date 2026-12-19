@@ -73,6 +73,7 @@ kookit-extra-browser.mjs
 /build-deploy/
 /build-out*/
 /build2/
+/build_old_*/
 
 # 本地开发书库的 SQLite 边车文件（提交前先 wal_checkpoint）
 /dev-library/meta/*.db-wal

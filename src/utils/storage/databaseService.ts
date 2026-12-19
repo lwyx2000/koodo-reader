@@ -7,10 +7,27 @@ import axios from "axios";
 import BookModel from "../../models/Book";
 import toast from "react-hot-toast";
 import i18n from "../../i18n";
+import { getAuthToken } from "../../services/auth";
 declare var window: any;
 
 const isDev = process.env.NODE_ENV === 'development';
 const API_BASE_URL = isDev ? 'http://localhost:8000' : '';
+
+// 统一给所有 axios 请求注入登录令牌。后端除公开接口外都需要 Authorization: Bearer <token>，
+// 而本文件里大量请求（书架 /api/books、进度、书签、笔记、标签、设置等）原先没带 token，
+// 导致登录后书架仍报 401。公开接口会忽略多余 token，故全局注入安全。
+axios.interceptors.request.use((config) => {
+  try {
+    const token = getAuthToken();
+    if (token) {
+      config.headers = config.headers || {};
+      (config.headers as any).Authorization = `Bearer ${token}`;
+    }
+  } catch (e) {
+    /* ignore */
+  }
+  return config;
+});
 
 const getCoverUrl = (cover: string): string => {
   if (!cover) {
