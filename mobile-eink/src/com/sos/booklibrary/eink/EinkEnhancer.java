@@ -64,6 +64,11 @@ final class EinkEnhancer {
         if (blackCut > t + 70) blackCut = t + 70; // 浅色文字页防止整体压黑
         if (blackCut < t) blackCut = t;           // 不能低于分界，保证字芯够黑
         int whiteCut = Math.min(255, blackCut + 46); // 窄带灰阶宽度
+        // 扫描件纸底略灰/发黄时，按亮部直方图峰值把漂白线往下挪一点（越暗的纸挪得越多），
+        // 让纸面真正漂到 255；矢量 PDF 纸底峰值就是 255，基本不触发，不改变原有白底表现。
+        int paper = paperPeak(gray, n);
+        int whiten = clamp(paper - 38, 170, 228);
+        if (whiten > blackCut + 20 && whiten < whiteCut) whiteCut = whiten;
         for (int g = 0; g < 256; g++) {
             if (g <= blackCut) lut[g] = 0;
             else if (g >= whiteCut) lut[g] = 255;
@@ -196,8 +201,19 @@ final class EinkEnhancer {
         return new int[]{left, top, right, bottom};
     }
 
-    /** 估算纸张底色：上/中/下三条水平带的亮度中位数，再取三者的中位数。 */
-    private static int estimatePaper(int[] g, int w, int h) {
+    /** 亮部（>=128）直方图峰值，取峰值±1 合并计数，近似纸张底色亮度。 */
+    private static int paperPeak(int[] gray, int n) {
+        int[] hist = new int[256];
+        for (int i = 0; i < n; i++) hist[gray[i]]++;
+        int best = 255, bestC = -1;
+        for (int g = 128; g < 256; g++) {
+            int c = hist[g] + (g > 0 ? hist[g - 1] : 0) + (g < 255 ? hist[g + 1] : 0);
+            if (c > bestC) { bestC = c; best = g; }
+        }
+        return best;
+    }
+
+    /** 估算纸张底色：上/中/下三条水平带的亮度中位数，再取三者的中位数。 */    private static int estimatePaper(int[] g, int w, int h) {
         int[] band = new int[w];
         int[] med = new int[3];
         int[] ys = {h / 6, h / 2, h * 5 / 6};

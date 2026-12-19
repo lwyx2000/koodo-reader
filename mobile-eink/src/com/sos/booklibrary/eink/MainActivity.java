@@ -2,11 +2,14 @@ package com.sos.booklibrary.eink;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -189,9 +192,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 兜底收起键盘：点输入框以外的任何地方就收（电纸书没有物理返回键，键盘不能只靠切 App 消失）。
+     * 弹窗里的输入框走各自的按钮/关闭回调，不进这里。
+     */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+            View focus = getCurrentFocus();
+            if (focus instanceof EditText) {
+                Rect r = new Rect();
+                focus.getGlobalVisibleRect(r);
+                if (!r.contains((int) ev.getRawX(), (int) ev.getRawY())) {
+                    Util.hideIme(this, focus);
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
+        Util.hideIme(this);
         if (reader != null) reader.onPauseSave();
         if (pdfReader != null) pdfReader.onPauseSave();
     }

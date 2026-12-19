@@ -85,6 +85,7 @@ final class LoginScreen {
         loginBtn = Util.primaryButton(act, "登录");
         loginBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                Util.hideIme(act);
                 doLogin();
             }
         });
@@ -93,6 +94,21 @@ final class LoginScreen {
         statusTv = Util.text(act, "", 13, Util.DANGER, false);
         statusTv.setGravity(Gravity.CENTER);
         card.addView(statusTv, Util.llp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, Util.dp(act, 10), 0, 0));
+
+        // 这台机器没有物理返回键：给一个一眼能找到的「收起键盘」出口；点页面空白处也收
+        View.OnClickListener hideKb = new View.OnClickListener() {
+            public void onClick(View v) {
+                Util.hideIme(act);
+            }
+        };
+        TextView hideBtn = Util.chip(act, "收起键盘");
+        hideBtn.setOnClickListener(hideKb);
+        LinearLayout.LayoutParams hideLp = Util.llp(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, Util.dp(act, 12), 0, 0);
+        hideLp.gravity = Gravity.CENTER_HORIZONTAL;
+        card.addView(hideBtn, hideLp);
+
+        root.setClickable(true);
+        root.setOnClickListener(hideKb);
 
         TextView tip = Util.text(act, "与手机端使用同一书库地址和账号", 12, Util.FAINT, false);
         tip.setGravity(Gravity.CENTER);
@@ -121,6 +137,7 @@ final class LoginScreen {
 
     private void doLogin() {
         if (busy) return;
+        Util.hideIme(act); // 无论校验失败、请求中还是成功切走，键盘都先收起
         String base = serverEd.getText().toString().trim();
         if (base.length() == 0) base = Prefs.DEFAULT_BASE;
         if (!base.startsWith("http://") && !base.startsWith("https://")) base = "http://" + base;

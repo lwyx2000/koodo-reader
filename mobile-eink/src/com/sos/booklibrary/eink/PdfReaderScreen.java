@@ -4,6 +4,7 @@ import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
@@ -389,14 +390,16 @@ final class PdfReaderScreen extends FrameLayout {
     }
 
     /**
-     * 1:1 物理像素直出：cropRect 反推内容框（页面坐标），让 PDFium 直接把裁剪区
-     * 渲染到"显示区物理像素"大小的位图，onDraw 无需再缩放，彻底消除插值模糊。
+     * 1:1 物理像素直出：先按「内容框」算缩放比，把整页渲染成位图，再按内容框做 1:1 像素裁切，
+     * 输出尺寸就是屏幕上要显示的内容框物理像素，onDraw 整数坐标贴图、无需缩放。
      *
-     * PDFium 的 renderPageBitmap(..., startX, startY, sizeX, sizeY, aa) 参数含义：
-     *   startX/startY/sizeX/sizeY 是 PDF 页面坐标（point），描述渲染的源矩形；
-     *   PDFium 把这个源矩形等比铺满目标 bitmap。
-     * 因此：源矩形取内容框，bitmap 尺寸取显示区像素（按内容框宽高比 contain），
-     * 二者宽高比一致 → 1:1 映射，无拉伸。
+     * 关键（1.6.6 的 L 形黑条 + 右下截断就是这里错了）：
+     *   PdfiumCore.renderPageBitmap(doc, bmp, pageIdx, startX, startY, sizeX, sizeY, annot)
+     *   后四个参数是「位图里的目标矩形」——PDFium 把整页缩放画到「位图内从 (startX,startY) 起、
+     *   宽 sizeX 高 sizeY」的区域，不是「从原页 (startX,startY) 处截取 sizeX×sizeY 的源矩形」。
+     *   之前把裁切偏移 srcX/srcY 当起点传进去，整页就被推到右下角：画布左上露透明底（增强后变纯黑，
+     *   形成 L 形黑条）、右下正文被挤出位图裁掉。
+     *   正确做法：整页渲染到 (0,0,fullW,fullH)，再按内容框像素坐标裁切。
      *
      * hc 决定增强档位（0 标准 / 2 加黑），invert 在增强时烘焙进位图。
      */
@@ -404,57 +407,85 @@ final class PdfReaderScreen extends FrameLayout {
                                 float[] crop, Bitmap[] holder, boolean[] needInvert) {
         int pageWpt = size.getWidth(), pageHpt = size.getHeight(); // 页面 point 尺寸
 
-        // 内容框（页面坐标 point）。crop 为四边留白比例 {l,t,r,b}
-        float sxPt = 0f, syPt = 0f, exPt = pageWpt, eyPt = pageHpt;
+        // 内容框（页面坐标 point）：sx/sy 为左上偏移，cw/ch 为内容宽高
+        float sxPt = 0f, syPt = 0f, cwPt = pageWpt, chPt = pageHpt;
         if (crop != null) {
-            sxPt = pageWpt * crop[0];
-            syPt = pageHpt * crop[1];
-            exPt = pageWpt * (1f - crop[2]);
-            eyPt = pageHpt * (1f - crop[3]);
-            if (exPt - sxPt < pageWpt * 0.2f || eyPt - syPt < pageHpt * 0.2f) {
-                sxPt = 0f; syPt = 0f; exPt = pageWpt; eyPt = pageHpt; // 框异常，退回整页
+            float lx = pageWpt * crop[0];
+            float ty = pageHpt * crop[1];
+            float rx = pageWpt * (1f - crop[2]);
+            float by = pageHpt * (1f - crop[3]);
+            if (rx - lx >= pageWpt * 0.2f && by - ty >= pageHpt * 0.2f) {
+                sxPt = lx;
+                syPt = ty;
+                cwPt = rx - lx;
+                chPt = by - ty;
             }
         }
-        int srcX = Math.max(0, Math.round(sxPt));
-        int srcY = Math.max(0, Math.round(syPt));
-        int srcW = Math.max(1, Math.min(pageWpt, Math.round(exPt)) - srcX);
-        int srcH = Math.max(1, Math.min(pageHpt, Math.round(eyPt)) - srcY);
 
-        // 输出位图 = 内容框按显示区 contain 后的物理像素尺寸（1:1 目标）
-        float fit = Math.min((float) availW / srcW, (float) availH / srcH);
-        int outW = Math.max(1, Math.round(srcW * fit));
-        int outH = Math.max(1, Math.round(srcH * fit));
-        // 显存护栏：单张最长边 2000，正常 822×1200 远低于此
-        final int MAX_EDGE = 2000;
-        if (outW > MAX_EDGE || outH > MAX_EDGE) {
-            float k = MAX_EDGE / (float) Math.max(outW, outH);
-            outW = Math.max(1, Math.round(outW * k));
-            outH = Math.max(1, Math.round(outH * k));
-        }
-
+        int boldLevel = hc ? 2 : 0;
         Bitmap raw = null;
         try {
-            raw = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
-            // PDFium 把 (srcX,srcY,srcW,srcH) 源矩形渲染到整张 raw；raw 尺寸按内容框比例，
-            // 源矩形比例一致 → 1:1，输出即显示像素，onDraw 整数坐标贴图。
-            core.renderPageBitmap(doc, raw, idx, srcX, srcY, srcW, srcH, true);
+            raw = renderCropped(idx, pageWpt, pageHpt, sxPt, syPt, cwPt, chPt, availW, availH);
             // 原地增强：文字页 LUT 压黑漂白+窄灰阶，插图页保层次；反色烘焙进位图
-            int boldLevel = hc ? 2 : 0;
             EinkEnhancer.enhanceForEink(raw, EinkEnhancer.MODE_OTSU, boldLevel, invert);
             holder[0] = raw;
             needInvert[0] = false; // 反色已在增强时烘焙，onDraw 不再用 ColorMatrix
             raw = null; // 所有权交给 holder
         } catch (OutOfMemoryError oom) {
-            // 极端降级：缩小到 70% 重试一次，仍失败则报错由上层处理
+            // 极端降级：显示区缩到 70% 重试一次，仍失败则报错由上层处理
             if (raw != null) { try { raw.recycle(); } catch (Exception e) { /* ignore */ } raw = null; }
-            int lowW = Math.max(1, outW * 7 / 10), lowH = Math.max(1, outH * 7 / 10);
-            Bitmap low = Bitmap.createBitmap(lowW, lowH, Bitmap.Config.ARGB_8888);
-            core.renderPageBitmap(doc, low, idx, srcX, srcY, srcW, srcH, false);
+            Bitmap low = renderCropped(idx, pageWpt, pageHpt, sxPt, syPt, cwPt, chPt,
+                    Math.max(1, availW * 7 / 10), Math.max(1, availH * 7 / 10));
             EinkEnhancer.enhanceForEink(low, EinkEnhancer.MODE_OTSU, 0, invert);
             holder[0] = low;
             needInvert[0] = false;
         } finally {
             if (raw != null) raw.recycle();
+        }
+    }
+
+    /**
+     * 整页渲染 + 按内容框像素裁切，返回内容框位图（尺寸=内容框按显示区 contain 后的物理像素）。
+     * 整页渲染保证坐标原点正确；裁切用整数矩形 1:1 拷贝（不缩放、不插值），文字边缘不二次模糊。
+     */
+    private Bitmap renderCropped(int idx, int pageWpt, int pageHpt, float sxPt, float syPt,
+                                 float cwPt, float chPt, int availW, int availH) {
+        float fit = Math.min((float) availW / cwPt, (float) availH / chPt); // 像素/point
+        int fullW = Math.max(1, Math.round(pageWpt * fit));
+        int fullH = Math.max(1, Math.round(pageHpt * fit));
+        // 显存护栏：整页位图（不是裁切后）单张最长边 2000，正常 822×1200 远低于此
+        final int MAX_EDGE = 2000;
+        if (fullW > MAX_EDGE || fullH > MAX_EDGE) {
+            float k = MAX_EDGE / (float) Math.max(fullW, fullH);
+            fit *= k;
+            fullW = Math.max(1, Math.round(pageWpt * fit));
+            fullH = Math.max(1, Math.round(pageHpt * fit));
+        }
+
+        Bitmap full = Bitmap.createBitmap(fullW, fullH, Bitmap.Config.ARGB_8888);
+        try {
+            // 起点固定 (0,0)、尺寸取整页位图：整页正确铺满，不会偏移
+            core.renderPageBitmap(doc, full, idx, 0, 0, fullW, fullH, true);
+
+            int cx = Math.max(0, Math.min(fullW - 1, Math.round(sxPt * fit)));
+            int cy = Math.max(0, Math.min(fullH - 1, Math.round(syPt * fit)));
+            int outW = Math.max(1, Math.min(fullW - cx, Math.round(cwPt * fit)));
+            int outH = Math.max(1, Math.min(fullH - cy, Math.round(chPt * fit)));
+            if (cx == 0 && cy == 0 && outW == fullW && outH == fullH) {
+                Bitmap same = full;
+                full = null; // 所有权交出，finally 不再回收
+                return same;
+            }
+            Bitmap out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(out);
+            Paint p = new Paint();
+            p.setFilterBitmap(false);
+            p.setDither(false);
+            // 源矩形、目标矩形同尺寸、整数坐标：逐像素 1:1 拷贝
+            cv.drawBitmap(full, new Rect(cx, cy, cx + outW, cy + outH), new Rect(0, 0, outW, outH), p);
+            return out;
+        } finally {
+            if (full != null && !full.isRecycled()) full.recycle();
         }
     }
 
@@ -542,26 +573,59 @@ final class PdfReaderScreen extends FrameLayout {
     private void showJumpDialog() {
         if (state != ST_READY) return;
         final android.widget.EditText et = new android.widget.EditText(act);
+        et.setSingleLine(true);
         et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         et.setHint("页码 1-" + pageCount);
         et.setText(String.valueOf(pageIdx + 1));
-        new android.app.AlertDialog.Builder(act)
+        // 这台机器没有返回键，键盘只能靠「完成」/按钮/点空白收起：
+        // 给输入框一个完成动作，按回车（键盘右下角）即跳页并收键盘
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        et.setOnEditorActionListener(new android.widget.TextView.OnEditorActionListener() {
+            public boolean onEditorAction(android.widget.TextView v, int actionId, android.view.KeyEvent e) {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                        || actionId == android.view.inputmethod.EditorInfo.IME_NULL
+                        || (e != null && e.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                        && e.getAction() == android.view.KeyEvent.ACTION_DOWN)) {
+                    Util.hideIme(act, et);
+                    jumpToInputPage(et);
+                    return true;
+                }
+                return false;
+            }
+        });
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(act)
                 .setTitle("跳到指定页")
                 .setView(et)
                 .setPositiveButton("前往", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
-                        try {
-                            int p = Integer.parseInt(et.getText().toString()) - 1;
-                            if (p < 0) p = 0;
-                            if (p >= pageCount) p = pageCount - 1;
-                            if (p != pageIdx) { pageIdx = p; afterTurn(); }
-                        } catch (Exception e) {
-                            Util.toast(act, "请输入数字页码");
-                        }
+                        Util.hideIme(act, et);
+                        jumpToInputPage(et);
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        Util.hideIme(act, et);
+                    }
+                })
                 .show();
+        // 兜底：无论点按钮、点外部还是别的方式关掉弹窗，都把键盘收起来
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface d) {
+                Util.hideIme(act, et);
+            }
+        });
+    }
+
+    /** 把「跳到指定页」输入框里的页码解析并跳页（回车/前往共用） */
+    private void jumpToInputPage(android.widget.EditText et) {
+        try {
+            int p = Integer.parseInt(et.getText().toString().trim()) - 1;
+            if (p < 0) p = 0;
+            if (p >= pageCount) p = pageCount - 1;
+            if (p != pageIdx) { pageIdx = p; afterTurn(); }
+        } catch (Exception e) {
+            Util.toast(act, "请输入数字页码");
+        }
     }
 
     private void toggleChrome() {

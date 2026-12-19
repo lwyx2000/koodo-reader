@@ -1,11 +1,16 @@
 package com.sos.booklibrary.eink;
 
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -149,7 +154,47 @@ final class Util {
         e.setInputType(InputType.TYPE_CLASS_TEXT
                 | (password ? InputType.TYPE_TEXT_VARIATION_PASSWORD : 0));
         if (password) e.setTypeface(Typeface.DEFAULT);
+        // 电纸书没有物理返回键：键盘右下角给「完成」，按了就收键盘，不让回车只换行/无动作
+        e.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        e.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                boolean done = actionId == EditorInfo.IME_ACTION_DONE
+                        || actionId == EditorInfo.IME_NULL
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                        && event.getAction() == KeyEvent.ACTION_DOWN);
+                if (!done) return false;
+                android.content.Context ctx = v.getContext();
+                if (ctx instanceof Activity) hideIme((Activity) ctx, v);
+                else hideIme((Activity) null, v);
+                return true; // 消费掉，不再换行
+            }
+        });
         return e;
+    }
+
+    /**
+     * 收起软键盘。anyViewInWindow 传输入框自己（弹窗里的输入框最稳，用它的 windowToken）；
+     * 传 null 时取 Activity 当前焦点 View。这台机器没有返回键，没有这一步键盘就收不起来。
+     */
+    static void hideIme(Activity act, View anyViewInWindow) {
+        try {
+            View v = anyViewInWindow != null ? anyViewInWindow : (act != null ? act.getCurrentFocus() : null);
+            if (v == null && act != null) v = new View(act);
+            if (v == null) return;
+            android.content.Context ctx = act != null ? act : v.getContext();
+            InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm == null) return;
+            imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            if (v instanceof EditText) {
+                try { ((EditText) v).clearFocus(); } catch (Throwable ignore) { /* ignore */ }
+            }
+        } catch (Throwable ignore) {
+            /* 收键盘失败不影响页面操作 */
+        }
+    }
+
+    static void hideIme(Activity act) {
+        hideIme(act, null);
     }
 
     static LinearLayout.LayoutParams llp(int w, int h) {
