@@ -4,6 +4,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import legacy from '@vitejs/plugin-legacy'
 
 // Single source of truth for the app version: package.json.
 // build.gradle reads the same file, so the APK and the in-app check agree.
@@ -57,8 +58,20 @@ function pdfjsAssets() {
   }
 }
 
+// 兼容版分两套产物：
+// - 现代 WebView（Chrome 64+）走原生 ESM；
+// - Android 4.4/老 WebView 由内置 Crosswalk 内核（Chromium 53）打开，走 legacy SystemJS 包 + core-js 垫片。
+// 判定与安卓端 LauncherActivity 一致（系统 WebView < Chrome 64 进 Crosswalk 壳）。
+const legacyPlugin = legacy({
+  targets: ['chrome >= 53'],
+  modernTargets: ['chrome >= 64', 'chromeAndroid >= 64', 'safari >= 12', 'firefox >= 67', 'edge >= 79'],
+  renderLegacyChunks: true,
+  polyfills: true,
+  modernPolyfills: false
+})
+
 export default defineConfig({
-  plugins: [vue(), pdfjsAssets()],
+  plugins: [vue(), legacyPlugin, pdfjsAssets()],
   base: './',
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
@@ -71,7 +84,7 @@ export default defineConfig({
     // 语法降到 ES2015，去掉可选链/空值合并（Chrome 80+ 才有），
     // 避免旧 WebView 解析失败导致白屏。
     target: 'es2015',
-    cssTarget: 'chrome61',
+    cssTarget: 'chrome53',
   },
   server: { host: '0.0.0.0', port: 5174 }
 })

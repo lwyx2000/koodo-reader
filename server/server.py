@@ -83,7 +83,7 @@ def host_path(base_dir, env_key, rel=""):
 APK_DIR = os.environ.get("APK_DIR", os.path.join(META_DIR, "apk"))
 APK_FILENAME = "book-library-debug.apk"
 APP_VERSION_FILE = os.path.join(APK_DIR, "version.json")
-# 兼容版（Android 6+）独立通道：单独的版本文件与安装包，互不覆盖、互不提示升级
+# 兼容版（Android 4.4+，老设备内置 Crosswalk 内核）独立通道：单独的版本文件与安装包，互不覆盖、互不提示升级
 COMPAT_APK_FILENAME = "book-library-compat.apk"
 COMPAT_VERSION_FILE = os.path.join(APK_DIR, "version-compat.json")
 os.makedirs(APK_DIR, exist_ok=True)

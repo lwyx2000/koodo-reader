@@ -332,7 +332,7 @@ export function getAppVersion() {
   return request<AppVersion>("/app/version");
 }
 
-/** 兼容版（Android 6+）独立更新通道，不与标准版互相提示升级 */
+/** 兼容版（Android 4.4+，老设备内置 Crosswalk 内核）独立更新通道，不与标准版互相提示升级 */
 export function getCompatAppVersion() {
   return request<AppVersion>("/app/version-compat");
 }

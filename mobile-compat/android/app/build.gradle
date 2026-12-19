@@ -13,6 +13,10 @@ android {
         versionCode(appPkg.androidVersionCode ?: 1)
         versionName appPkg.version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // 老内核库同时带 armeabi-v7a / x86；4.4 老手机都是 ARMv7，只打进 ARM 一份，APK 少 27MB
+        ndk {
+            abiFilters 'armeabi-v7a'
+        }
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
@@ -53,6 +57,8 @@ repositories {
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
+    // Crosswalk（Chromium 53）内核：Android 4.4 系统 WebView 只有 Chromium 30，跑不动 Vue 3，内置这个内核兜底
+    implementation files('libs/xwalk_core_library-23.53.589.4.aar')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"

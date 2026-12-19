@@ -322,7 +322,7 @@ const MePage: React.FC<Props> = ({ handleSetting }) => {
             </a>
           </div>
           <div className="sj-kv" style={{ marginTop: 12 }}>
-            <span>兼容版（Android 6.0+）</span>
+            <span>兼容版（Android 4.4+，含 4.4.2 老设备）</span>
             <strong>
               {compatApp
                 ? `v${compatApp.version}${compatApp.versionCode ? ` (${compatApp.versionCode})` : ""} · ${formatSize(compatApp?.size)}`

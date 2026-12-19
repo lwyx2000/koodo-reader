@@ -24,6 +24,7 @@ window.addEventListener('unhandledrejection', function (e) {
   }
 }, true)
 
+import './polyfills'
 import { watch } from 'vue'
 import { createApp } from 'vue'
 import App from './App.vue'

@@ -31,6 +31,29 @@ const mobileRoot = resolve(here, "..");
 const repoRoot = resolve(mobileRoot, "..");
 const pkg = JSON.parse(readFileSync(join(mobileRoot, "package.json"), "utf8"));
 
+const XWALK_AAR_NAME = "xwalk_core_library-23.53.589.4.aar";
+const XWALK_AAR_PATH = join(mobileRoot, "android", "app", "libs", XWALK_AAR_NAME);
+const XWALK_AAR_URL =
+  "https://raw.githubusercontent.com/fismas/xwalk_core_library/master/com/github/louisgeek/xwalk_core_library/23.53.589.4/" +
+  XWALK_AAR_NAME;
+const XWALK_AAR_SHA256 =
+  "6f4b2afedbd7fadc80bcd5473ae213b1b5b99a7ba32d464f7f6720fe92912c86";
+
+async function ensureXwalkAar() {
+  try {
+    if (existsSync(XWALK_AAR_PATH) && sha256(XWALK_AAR_PATH) === XWALK_AAR_SHA256) return;
+  } catch (e) { /* need download */ }
+  log("下载 Crosswalk 内核库（Android 4.4 兼容，约 50MB）…");
+  mkdirSync(dirname(XWALK_AAR_PATH), { recursive: true });
+  const res = await fetch(XWALK_AAR_URL);
+  if (!res.ok) throw new Error("Crosswalk 内核下载失败: HTTP " + res.status);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const got = createHash("sha256").update(buf).digest("hex");
+  if (got !== XWALK_AAR_SHA256) throw new Error("Crosswalk 内核校验失败: " + got);
+  writeFileSync(XWALK_AAR_PATH, buf);
+  log("Crosswalk 内核库已就绪");
+}
+
 const APK_NAME = "book-library-compat.apk";
 const VERSION_JSON_NAME = "version-compat.json";
 const isWin = process.platform === "win32";
@@ -269,6 +292,8 @@ if (!packaged) {
   throw new Error(`web 资源没有同步到安卓工程：assets/public 的入口 JS 里找不到 ${versionTag}`);
 }
 log(`web 资源已同步并校验（${versionTag}）→ ${publicDir}`);
+
+await ensureXwalkAar();
 
 const androidDir = join(mobileRoot, "android");
 const gradle = isWin ? "gradlew.bat" : "./gradlew";

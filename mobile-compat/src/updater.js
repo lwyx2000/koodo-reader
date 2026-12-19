@@ -105,11 +105,53 @@ export async function checkUpdate(manual = false) {
   }
 }
 
+/**
+ * 老设备壳（Android 4.4 等内置 Crosswalk 内核的 LegacyActivity）提供的原生下载：
+ * 由原生线程边下边写缓存并校验 sha256，完成后再回调 JS（老设备内存小，不在 JS 里整包转 base64）。
+ */
+function nativeDownloadApk(url, fileName, sha256) {
+  return new Promise((resolve, reject) => {
+    const bridge = window.BookLibraryAndroid
+    if (!bridge || typeof bridge.downloadApk !== 'function') {
+      reject(new Error('NO_NATIVE_DOWNLOAD'))
+      return
+    }
+    let done = false
+    const finish = (res) => {
+      if (done) return
+      done = true
+      try { delete window.__booklibApkDownloaded } catch (e) { window.__booklibApkDownloaded = null }
+      if (res && res.ok) resolve(res)
+      else reject(new Error((res && res.error) || '下载失败'))
+    }
+    window.__booklibApkDownloaded = finish
+    try {
+      bridge.downloadApk(url, fileName, sha256 || '')
+    } catch (e) {
+      finish({ ok: false, error: '下载失败' })
+    }
+  })
+}
+
 export async function downloadAndInstall(info) {
   const url = absoluteUrl(info.downloadUrl || info.apkUrl)
   if (!url) throw new Error('下载链接不可用')
 
-  const hasNative = window.BookLibraryAndroid && typeof window.BookLibraryAndroid.installApk === 'function'
+  const bridge = window.BookLibraryAndroid
+  const hasNative = bridge && typeof bridge.installApk === 'function'
+  const hasNativeDownload = hasNative && typeof bridge.downloadApk === 'function'
+  if (hasNativeDownload) {
+    const saved = await nativeDownloadApk(url, 'update.apk', info.sha256 || '')
+    const path = (saved && (saved.path || saved.uri)) || ''
+    const installed = bridge.installApk(path)
+    if (installed === 'need-permission') {
+      throw new Error('请在系统设置中允许「安装未知应用」后重试')
+    }
+    if (installed === 'failed') {
+      throw new Error('无法调起系统安装程序')
+    }
+    return
+  }
   if (!hasNative) {
     openExternally(url)
     return

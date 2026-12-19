@@ -239,7 +239,7 @@ export default class MobileAppSetting extends React.Component<{}, State> {
         />
         <VersionCard
           title="Android App · 兼容版"
-          badge="Android 6.0+"
+          badge="Android 4.4+"
           subtitle="老设备适用：保留登录、看书、进度同步，去掉扫码等非核心功能。可与标准版同时安装，互不影响。"
           info={compatInfo}
           loading={loading}
