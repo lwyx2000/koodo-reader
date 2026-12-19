@@ -67,7 +67,7 @@ function themeRules() {
   const ink = t.color + ' !important'
   const bg = t.bg + ' !important'
   return {
-    html: { background: bg },
+    html: { 'font-size': props.settings.fontSize + 'px', background: bg },
     body: {
       background: bg,
       color: ink,
@@ -88,11 +88,74 @@ function themeRules() {
   }
 }
 
+/** 规则对象拼成样式表文本：直接写进章节 XHTML，第一次排版就是最终主题 */
+function themeCss() {
+  const rules = themeRules()
+  let css = ''
+  for (const sel in rules) {
+    if (!Object.prototype.hasOwnProperty.call(rules, sel)) continue
+    const decl = rules[sel]
+    const body = Object.keys(decl).map((k) => k + ':' + decl[k]).join(';')
+    css += sel + '{' + body + '}'
+  }
+  return css
+}
+
+function injectThemeStyle(doc) {
+  if (!doc) return
+  try {
+    const css = themeCss()
+    let el = null
+    const styles = doc.getElementsByTagName('style')
+    for (let i = 0; i < styles.length; i++) {
+      if (styles[i].getAttribute('id') === 'rd-theme') {
+        el = styles[i]
+        break
+      }
+    }
+    if (!el) {
+      const head = doc.getElementsByTagName('head')[0] || doc.documentElement
+      if (!head) return
+      el = doc.createElement('style')
+      el.setAttribute('type', 'text/css')
+      el.setAttribute('id', 'rd-theme')
+      head.appendChild(el)
+    }
+    if (el.textContent !== css) el.textContent = css
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+/**
+ * 主题样式不再走 rendition.themes 的「排完版再插样式表」：
+ * epub.js 拿到章节后先按书里自带样式排版一遍（layout.format -> contents.size 会强制
+ * 整章首次布局），之后 hooks.content 才把主题样式插进去——样式失效，整章又重排一次。
+ * 手机上一章加载卡顿里有一大部分是这第二次排版。改成在章节 XHTML 序列化前就把
+ * <style id="rd-theme"> 写进 head，iframe 第一次布局就是最终样式，只排一次。
+ */
+function hookThemeBeforeLoad() {
+  if (!book || !book.spine || !book.spine.hooks || !book.spine.hooks.content || book.__rdThemeHook) return
+  book.__rdThemeHook = true
+  book.spine.hooks.content.register((doc) => injectThemeStyle(doc))
+}
+
+/** 改字号/行距/边距/主题：刷新已显示章节；还没显示（已回收）的章节同步更新缓存的 XHTML 文档 */
 function applyTheme() {
   if (!rendition) return
-  rendition.themes.register('cr', themeRules())
-  rendition.themes.select('cr')
-  rendition.themes.fontSize(props.settings.fontSize + 'px')
+  try {
+    for (const c of rendition.getContents()) injectThemeStyle(c && c.document)
+  } catch (e) {
+    /* ignore */
+  }
+  try {
+    const items = (book && book.spine && book.spine.spineItems) || []
+    for (const s of items) {
+      if (s && s.document && s.document !== document) injectThemeStyle(s.document)
+    }
+  } catch (e) {
+    /* ignore */
+  }
 }
 
 function flattenToc(items, depth = 0, out = []) {
@@ -232,6 +295,140 @@ function lightenLocate() {
   }
 }
 
+/**
+ * 连续滚动的预加载/保活范围：epub.js 默认 offset=500，只有滚到离已加载内容边界不足
+ * 半屏时才新建上/下一章 iframe，而新建一章要整章解析+排版（几百毫秒），期间容器高度
+ * 不涨——手指正好滑到边界就会「撞墙」停住，等下一章出来再继续；滚过去一点又把上一章
+ * 回收掉，滑回来还得整章重渲染。这里按屏高提前 2.5 屏开始备好上/下一章，同样距离
+ * 之外才回收，读起来像 PDF 那样前后页都已就绪。
+ */
+function tuneContinuous() {
+  const m = rendition && rendition.manager
+  if (!m || !m.settings) return
+  const box = (m._bounds && m._bounds.height) || window.innerHeight || 600
+  const offset = Math.max(900, Math.round(box * 2.5))
+  m.settings.offset = offset
+  m.settings.offsetDelta = Math.round(offset / 2)
+  // epub.js 的 update() 把「回收不显示的章节」交给队列，而队列每帧只跑一个任务；
+  // 滑动时每次停顿都会排一批 destroy 任务，等它们慢慢执行时人早已滑到上面去了，
+  // 结果刚显示好的章节又被前面排下的销毁任务干掉、下一轮再重新渲染整章（往回翻时
+  // 反复重排、卡顿就是这么来的）。这里自己维护可见性：显示同步做，回收只等滚动停下
+  // 之后再做，队列里不再堆无意义的销毁任务。
+  if (!m.__rdUpdate) {
+    m.__rdUpdate = true
+    m.update = function (_offset) {
+      const container = this.bounds()
+      const views = this.views.all()
+      const off = typeof _offset !== 'undefined' ? _offset : (this.settings.offset || 0)
+      const idle = Date.now() - lastScrollAt > 260
+      const pending = []
+      let skipped = false
+      for (let i = 0; i < views.length; i++) {
+        const view = views[i]
+        const visible = this.isVisible(view, off, off, container)
+        if (visible) {
+          if (!view.displayed) {
+            const p = view.display(this.request)
+            pending.push(
+              Promise.resolve(p).then(
+                () => { view.show() },
+                () => { try { view.hide() } catch (e) {} }
+              )
+            )
+          } else {
+            view.show()
+          }
+        } else if (view.displayed) {
+          if (idle) view.destroy()
+          else skipped = true
+        }
+      }
+      // 滚动中先不回收，等手指彻底停下来再清一次，内存不会随阅读章节无限涨
+      if (skipped && !this.__rdCleanup) {
+        this.__rdCleanup = setTimeout(() => {
+          this.__rdCleanup = null
+          try {
+            this.update()
+          } catch (e) {
+            /* ignore */
+          }
+        }, 450)
+      }
+      return pending.length ? Promise.all(pending) : Promise.resolve()
+    }
+  }
+  const views = m.views && typeof m.views.all === 'function' ? m.views.all() : []
+  const proto = views[0] && Object.getPrototypeOf(views[0])
+  if (!proto || proto.__rdLightShow) return
+  proto.__rdLightShow = true
+  // epub.js 的 display() 没有防重入：滚动停顿触发的 update() 看到 view.displayed 还是 false，
+  // 会对着同一个正在解析/排版的 view 反复调 display() -> render()，同一章 srcdoc 被重设、
+  // 重新解析好几遍（往回翻时尤其明显）。这里把进行中的那次 display 复用到结束。
+  if (typeof proto.display === 'function' && !proto.__rdDisplayOnce) {
+    proto.__rdDisplayOnce = true
+    const origDisplay = proto.display
+    proto.display = function (request) {
+      if (this.displayed) return Promise.resolve(this)
+      if (this.__rdDisplaying) return this.__rdDisplaying
+      const p = origDisplay.call(this, request)
+      this.__rdDisplaying = p
+      const clear = () => {
+        if (this.__rdDisplaying === p) this.__rdDisplaying = null
+      }
+      if (p && typeof p.then === 'function') p.then(clear, clear)
+      return p
+    }
+  }
+  // epub.js 每次滚动停顿后的 update() 都会给每个可见 view 调 show()，里面用读写
+  // iframe.offsetWidth + 临时 translateZ(0) 来「提醒 Safari 重绘」，在安卓 WebView 上
+  // 变成每次停顿都强制同步布局一遍。这里只切可见性，已可见时什么都不做。
+  proto.show = function () {
+    if (this.element.style.visibility === 'visible') return
+    this.element.style.visibility = 'visible'
+    if (this.iframe) this.iframe.style.visibility = 'visible'
+  }
+  proto.hide = function () {
+    this.element.style.visibility = 'hidden'
+    if (this.iframe) this.iframe.style.visibility = 'hidden'
+    this.stopExpanding = true
+  }
+}
+
+/**
+ * 连续快速滑动时 epub.js 的 scrolled() 是 30ms 防抖，滑动过程中一直不触发 check()，
+ * 要等手停下来才开始加载下一章。这里滚动中一旦进入预载范围就主动排一次 check()，
+ * 让下一章在手指还没滑到边界时就开始准备。
+ */
+let lastFillAsk = 0
+function nudgeFill(c) {
+  const m = rendition && rendition.manager
+  if (!m || !c || displaying || destroyed) return
+  const now = Date.now()
+  if (now - lastFillAsk < 140) return
+  const off = m.settings.offset || 500
+  // 正常情况下 epub.js 在滑动停顿 30ms 后自己会 check()（那时手指已经离开，预载不打断手势）；
+  // 这里只兜底「一次长惯性滑动直接快撞到边界」的紧急情况，阈值收窄到不足一屏
+  const edge = Math.min(off, Math.max(360, Math.round(c.clientHeight * 0.75)))
+  const nearEnd = c.scrollHeight - c.scrollTop - c.clientHeight < edge
+  const nearStart = c.scrollTop < edge
+  if (!nearEnd && !nearStart) return
+  try {
+    // 正在渲染刚追加/前插的章节时不要重复触发，等它排完滚一遍自然会再进来
+    if (nearEnd) {
+      const last = m.views.last()
+      if (!last || !last.displayed) return
+    }
+    if (nearStart) {
+      const first = m.views.first()
+      if (!first || !first.displayed) return
+    }
+    lastFillAsk = now
+    m.q.enqueue(() => m.check())
+  } catch (e) {
+    /* ignore */
+  }
+}
+
 /** 跳章统一入口：期间关掉位置守卫，落位后再交还 */
 async function displayAt(target) {
   if (!rendition) return
@@ -240,6 +437,7 @@ async function displayAt(target) {
     await rendition.display(target)
     disableTrim()
     lightenLocate()
+    tuneContinuous()
   } finally {
     setTimeout(() => {
       displaying = false
@@ -616,6 +814,7 @@ function onScroll() {
   lastScrollAt = Date.now()
   const c = scroller()
   guardScroll(c)
+  nudgeFill(c)
   if (selOpen && c && Math.abs(c.scrollTop - selTop) > 16) {
     // 正文滚走了，浮在旧位置上的选词菜单要跟着收起
     selOpen = false
@@ -719,6 +918,7 @@ function applyResize() {
       /* ignore */
     }
   }
+  tuneContinuous()
 }
 
 onMounted(async () => {
@@ -733,7 +933,6 @@ onMounted(async () => {
       spread: 'none',
       allowScriptedContent: false
     })
-    applyTheme()
     rendition.hooks.content.register(bindTaps)
     rendition.on('relocated', emitProgress)
     // epub.js 渲染失败只发 displayerror，promise 既不 resolve 也不 reject，
@@ -744,6 +943,8 @@ onMounted(async () => {
     // 等 spine 就绪再定位，否则章节查不到会从头开始，跨端续读就丢了
     // 加超时兜底：坏文件也不该一直转圈
     await Promise.race([book.ready.catch(() => {}), new Promise((r) => setTimeout(r, 8000))])
+    // 主题样式随章节 XHTML 一起进 iframe：必须在第一次 display 之前挂上
+    hookThemeBeforeLoad()
     // 先把上次存下的定位表装回去，这样首屏的百分比就是按字符算的，不会显示成「第几章」
     const cachedLocations = loadCachedLocations()
     let startTarget = resolveTarget(props.startLoc)
@@ -767,6 +968,8 @@ onMounted(async () => {
     }
     disableTrim()
     lightenLocate()
+    // 首屏沿用 epub.js 默认的 500px 填充范围快速出来，之后再把预载范围调大
+    tuneContinuous()
     if (startTarget) setTimeout(() => alignToTarget(startTarget), 260)
     // 章节内读到哪儿，按上次存的百分比再校准一次
     if (props.startPct > 0.005) setTimeout(() => alignByPct(), 400)
@@ -795,6 +998,16 @@ onMounted(async () => {
     // 开发期调试钩子：方便用 CDP 检查滚动/定位行为，生产构建不会保留
     if (import.meta.env.DEV) window.__rd = { book, rendition, pctFromScroll, chapterCap }
     if (!destroyed) emit('ready')
+    // 首屏出来后趁用户在读第一屏，把预载范围补齐（后面几章提前排好，滚到章末不卡）
+    setTimeout(() => {
+      const m = rendition && rendition.manager
+      if (!m || destroyed) return
+      try {
+        m.q.enqueue(() => m.check())
+      } catch (e) {
+        /* ignore */
+      }
+    }, 900)
     // 后台生成定位表，让百分比变准（不阻塞首屏）；已经缓存过就不重复算
     try {
       await book.ready

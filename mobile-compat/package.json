@@ -1,8 +1,9 @@
 {
   "name": "bookgather-mobile-compat",
-  "version": "1.5.52",
-  "androidVersionCode": 5,
+  "version": "1.5.53",
+  "androidVersionCode": 6,
   "androidCurrentNotes": [
+    "优化：EPUB 阅读更顺滑，提前预载上下章节、章节只排版一次，跨章滚动不再卡顿停住，往回翻也不反复重排",
     "修复：书架下拉刷新过于灵敏，非顶部也能把页面拉下来；现在只在真正到顶时才触发",
     "修复：下载的 PDF 打不开、看不显示，改用兼容老设备的 PDF 引擎，大文件与中文字体更稳",
     "修复：EPUB 阅读向上滑动一点点松手就重新排版/跳动的问题，滑动跟手更顺",
