@@ -148,6 +148,30 @@ function startRead() {
   emit('read', record)
 }
 
+/**
+ * 下载电子书文件。
+ * App 的 WebView 不支持 <a download>：点了只会把当前阅读页导航到文件地址，
+ * 遇到 Content-Disposition: attachment 就卡住/白屏，看着像「下载了却打不开」。
+ * 原生环境把地址交给系统浏览器（由它下载到「下载」目录），网页端仍走普通的 a[download]。
+ */
+function downloadFile() {
+  if (!form.filename) return
+  const url = api.downloadUrl(form.filename)
+  const bridge = window.BookLibraryAndroid
+  if (bridge && typeof bridge.openUrl === 'function') {
+    bridge.openUrl(url)
+    showToast('已交给系统浏览器下载', 2500)
+    return
+  }
+  const a = document.createElement('a')
+  a.href = url
+  a.download = form.filename || ''
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+}
+
 async function remove() {
   const ok = await askConfirm({
     title: '删除这本书',
@@ -302,7 +326,7 @@ async function syncCover(force = false) {
     <div class="detail-footer">
       <button v-if="form.type === 'ebook' && form.filename" class="btn primary" @click="startRead">开始阅读</button>
       <button class="btn" @click="save">保存</button>
-      <a v-if="form.type === 'ebook' && form.filename" class="btn" :href="api.downloadUrl(form.filename)" download>下载</a>
+      <button v-if="form.type === 'ebook' && form.filename" class="btn" @click="downloadFile">下载</button>
     </div>
   </div>
 </template>

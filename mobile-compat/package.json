@@ -1,8 +1,12 @@
 {
   "name": "bookgather-mobile-compat",
-  "version": "1.5.51",
-  "androidVersionCode": 4,
+  "version": "1.5.52",
+  "androidVersionCode": 5,
   "androidCurrentNotes": [
+    "修复：书架下拉刷新过于灵敏，非顶部也能把页面拉下来；现在只在真正到顶时才触发",
+    "修复：下载的 PDF 打不开、看不显示，改用兼容老设备的 PDF 引擎，大文件与中文字体更稳",
+    "修复：EPUB 阅读向上滑动一点点松手就重新排版/跳动的问题，滑动跟手更顺",
+    "修复：EPUB 夜间模式下文字仍是黑色看不清，现在正文与链接都随夜间主题变浅色",
     "修复：看书时不再弹出调试日志/英文报错，阅读更清爽",
     "普通用户隐藏实体书，汇总页改显示自己的阅读记录",
     "修复老设备（如小米8/Android 10 的 Chrome 83 WebView）打开白屏的问题",
@@ -80,7 +84,7 @@
     "localforage": "^1.10.0",
     "mammoth": "^1.13.0",
     "marked": "^18.3.0",
-    "pdfjs-dist": "^6.5.438",
+    "pdfjs-dist": "2.16.105",
     "vue": "^3.5.13"
   },
   "devDependencies": {

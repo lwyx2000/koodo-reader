@@ -185,7 +185,9 @@ button:disabled {
 .app {
   display: flex;
   flex-direction: column;
-  /* 用 dvh：安卓 WebView 的 innerHeight 会把系统栏算进去，100% 会让底部导航被挤出屏幕 */
+  /* 用 dvh：安卓 WebView 的 innerHeight 会把系统栏算进去，100% 会让底部导航被挤出屏幕；
+     老 WebView（Chrome < 108）不认 dvh，先写 100% 兜底，否则高度失效、整页被 body 滚走 */
+  height: 100%;
   height: 100dvh;
   overflow: hidden;
   max-width: 560px;

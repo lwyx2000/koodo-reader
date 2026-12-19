@@ -453,17 +453,38 @@ window.__handleBack = goBack
 /* ---------- 下拉刷新 ---------- */
 let pullStart = null
 
+/**
+ * 只有真正的滚动容器在顶部才允许下拉刷新。
+ * 部分老 WebView 不支持 100dvh，页面高度退回自动后滚动会落到 document 上，
+ * .content 的 scrollTop 永远是 0，读列表中间一拉就误触发刷新。
+ */
+function isAtTop(el) {
+  if (!el || el.scrollTop > 0) return false
+  const se = document.scrollingElement || document.documentElement
+  return !se || se.scrollTop <= 0
+}
+
 function onTouchStart(e) {
   const el = scroller.value
-  if (!el || refreshing.value || el.scrollTop > 0) return
+  if (!el || refreshing.value || !isAtTop(el)) return
   pullStart = { y: e.touches[0].clientY, x: e.touches[0].clientX }
 }
 
 function onTouchMove(e) {
   if (!pullStart) return
+  const el = scroller.value
+  // 拖动过程中列表已经滚下去了（或页面本身在滚动）：交还给原生滚动，不再拦成刷新
+  if (!el || el.scrollTop > 0) {
+    pullStart = null
+    pullHeight.value = 0
+    return
+  }
   const dy = e.touches[0].clientY - pullStart.y
   const dx = Math.abs(e.touches[0].clientX - pullStart.x)
-  if (dy <= 0 || dx > dy) return
+  if (dy <= 0 || dx > dy) {
+    if (pullHeight.value) pullHeight.value = 0
+    return
+  }
   const dist = Math.min(92, dy * 0.52)
   pullHeight.value = dist
   if (dist > 4 && e.cancelable) e.preventDefault()

@@ -1,7 +1,10 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
-import * as pdfjsLib from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+// 兼容版要跑在 Android 6~10 的老 WebView（Chrome 83 等）上：
+// pdfjs-dist 6.x 用了 Promise.withResolvers / Array.at / 私有字段等新语法和新 API，
+// 老 WebView 直接报错，PDF 会一直打不开、白屏。这里固定用 2.16 的 legacy 构建（ES5+polyfill）。
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.js'
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.js?url'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -174,7 +177,18 @@ function onSwipeEnd(e) {
 
 async function load() {
   try {
-    doc = await pdfjsLib.getDocument({ data: props.buffer, isEvalSupported: false }).promise
+    // 中文 PDF 常用 CMap 和标准字体：必须给出地址，否则字形加载失败、页面可能一片空白
+    let base = './'
+    try {
+      base = new URL('/pdfjs/', window.location.href).href
+    } catch (e) { /* ignore */ }
+    doc = await pdfjsLib.getDocument({
+      data: props.buffer,
+      isEvalSupported: false,
+      cMapUrl: base + 'cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: base + 'standard_fonts/'
+    }).promise
     total.value = doc.numPages
     const p1 = await doc.getPage(1)
     const vp = p1.getViewport({ scale: 1 })

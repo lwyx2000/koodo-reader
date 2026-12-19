@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { cpSync, readFileSync } from 'node:fs'
+import { extname, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
@@ -8,8 +11,54 @@ const pkg = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8')
 )
 
+const ROOT = fileURLToPath(new URL('.', import.meta.url))
+
+// 兼容版用的是 pdfjs-dist 2.x，中文字体/CMap 需要单独的字库文件：
+// 打包时把 node_modules/pdfjs-dist 下的 cmaps、standard_fonts 拷进 dist/pdfjs，
+// 开发服务器则直接从 node_modules 提供，保证 PDF 里的中文不缺字。
+const PDFJS_ASSET_DIRS = ['cmaps', 'standard_fonts']
+const PDFJS_MIME = {
+  '.bcmap': 'application/octet-stream',
+  '.pfb': 'application/octet-stream',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2'
+}
+
+function pdfjsAssets() {
+  const srcRoot = resolve(ROOT, 'node_modules/pdfjs-dist')
+  return {
+    name: 'copy-pdfjs-assets',
+    closeBundle() {
+      const outRoot = resolve(ROOT, 'dist/pdfjs')
+      for (const dir of PDFJS_ASSET_DIRS) {
+        const from = join(srcRoot, dir)
+        if (!existsSync(from)) continue
+        cpSync(from, join(outRoot, dir), { recursive: true })
+      }
+    },
+    configureServer(server) {
+      server.middlewares.use('/pdfjs', (req, res, next) => {
+        let rel = ''
+        try {
+          rel = decodeURIComponent((req.url || '').split('?')[0]).replace(/^\/+/, '')
+        } catch (e) {
+          return next()
+        }
+        const fp = resolve(srcRoot, rel)
+        if (!fp.startsWith(srcRoot + sep) || !existsSync(fp) || !statSync(fp).isFile()) {
+          return next()
+        }
+        res.setHeader('Content-Type', PDFJS_MIME[extname(fp).toLowerCase()] || 'application/octet-stream')
+        createReadStream(fp).pipe(res)
+      })
+    }
+  }
+}
+
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), pdfjsAssets()],
   base: './',
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),

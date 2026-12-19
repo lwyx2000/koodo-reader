@@ -61,11 +61,16 @@ function themeRules() {
   let imgFilter = {}
   if (isNight) imgFilter = { filter: level.img }
   else if (isEye) imgFilter = { filter: IMG_FILTER.eye }
+  // 很多 EPUB 自带样式会给 p / div / h1 写死黑色（或白底），body 上的 color 只靠继承
+  // 会被它们盖掉：夜间模式就变成黑字配深底，什么都看不见。这里给正文选择器统一加
+  // !important，把书的硬编码颜色压回主题色；链接单独给强调色（写在后面，同优先级覆盖）。
+  const ink = t.color + ' !important'
+  const bg = t.bg + ' !important'
   return {
-    html: { background: t.bg },
+    html: { background: bg },
     body: {
-      background: t.bg,
-      color: t.color,
+      background: bg,
+      color: ink,
       'font-family': '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Serif SC", serif',
       'line-height': String(props.settings.lineHeight),
       padding: '0 ' + props.settings.margin + 'px',
@@ -73,10 +78,11 @@ function themeRules() {
       'word-break': 'break-word',
       'overflow-wrap': 'break-word'
     },
+    'body *': { color: ink },
     p: { margin: '0 0 0.85em' },
     'h1, h2, h3, h4': { 'line-height': '1.4', 'margin': '1.2em 0 0.6em' },
     img: { 'max-width': '100%', 'height': 'auto', ...imgFilter },
-    'a, a:visited': { color: t.link },
+    'a, a:visited': { color: t.link + ' !important' },
     blockquote: { margin: '1em 0', 'padding-left': '1em', 'border-left': '3px solid ' + t.link + '55', opacity: '0.9' },
     '::selection': { background: t.link + '33' }
   }
@@ -176,11 +182,11 @@ function guardScroll(c) {
   }
   const now = Date.now()
   // 自己刚改过、或者手还在屏幕上（含刚抬手），都算正常滚动
-  if (now < guardUntil || now - lastTouchAt < 500) {
+  if (now < guardUntil || now - lastTouchAt < 700) {
     guardTop = top
     return
   }
-  if (top < guardTop - 100) {
+  if (top < guardTop - 140) {
     guardBusy = true
     c.scrollTop = guardTop
     requestAnimationFrame(() => {
@@ -206,6 +212,26 @@ function disableTrim() {
   m.trim = () => Promise.resolve()
 }
 
+/**
+ * epub.js 每次 currentLocation() 都会先 updateLayout()，把每个已加载章节的
+ * iframe 重新 format（重设 body 宽度/padding/viewport）并 expand 一次：
+ * 滚动停下后它自己上报位置会触发一次，我们算进度又会额外触发两次。
+ * 手机上一次松手就会看到正文整体重排、位置上下跳——像「刷新了一下」。
+ * 尺寸变化已经由 ResizeObserver -> rendition.resize() 显式处理，
+ * 这里让 currentLocation 只做只读的位置计算，不再动版面。
+ */
+function lightenLocate() {
+  const m = rendition && rendition.manager
+  if (!m || m.__rdLightLocate) return
+  m.__rdLightLocate = true
+  m.currentLocation = function () {
+    this.location = this.isPaginated && this.settings.axis === 'horizontal'
+      ? this.paginatedLocation()
+      : this.scrolledLocation()
+    return this.location
+  }
+}
+
 /** 跳章统一入口：期间关掉位置守卫，落位后再交还 */
 async function displayAt(target) {
   if (!rendition) return
@@ -213,6 +239,7 @@ async function displayAt(target) {
   try {
     await rendition.display(target)
     disableTrim()
+    lightenLocate()
   } finally {
     setTimeout(() => {
       displaying = false
@@ -533,7 +560,7 @@ function emitProgress(loc) {
   if (now - lastProgressAt < 200) return
   lastProgressAt = now
   // 统一用渲染高度算百分比：relocated 的字符比例只覆盖到章节，章内会突然跳回
-  const byScroll = pctFromScroll()
+  const byScroll = pctFromScroll(loc)
   emit('progress', { pct: byScroll === null ? percentOf(loc) : byScroll, loc: loc.start.cfi || '' })
 }
 
@@ -549,9 +576,11 @@ let maxScrollSeen = 0
  * 还是估算高度，这时「滚到已加载部分的底部」会被除成很高的比例，甚至直接算成
  * 100%（整本书变成「已读完」，而且服务端进度只增不减，永远退不回来）。
  */
-function chapterCap() {
+function chapterCap(loc) {
   try {
-    const cur = rendition && rendition.currentLocation()
+    // 不要在这里调 rendition.currentLocation()：它会重排所有章节（见 lightenLocate）。
+    // relocated 带上来的 loc / rendition.location 本身就够算本章上限。
+    const cur = loc || (rendition && rendition.location)
     const end = cur && cur.end
     if (!end) return null
     if (typeof end.percentage === 'number' && isFinite(end.percentage)) {
@@ -567,7 +596,7 @@ function chapterCap() {
   return null
 }
 
-function pctFromScroll() {
+function pctFromScroll(loc) {
   const m = rendition && rendition.manager
   const c = m && m.container
   if (!c || !c.scrollHeight) return null
@@ -576,7 +605,7 @@ function pctFromScroll() {
   const max = maxScrollSeen - c.clientHeight
   if (max <= 0) return 0
   let pct = Math.min(1, Math.max(0, c.scrollTop / max))
-  const cap = chapterCap()
+  const cap = chapterCap(loc)
   if (cap !== null && pct > cap) pct = cap
   return pct
 }
@@ -595,11 +624,11 @@ function onScroll() {
   clearTimeout(scrollTimer)
   scrollTimer = setTimeout(() => {
     if (destroyed || !rendition) return
-    const pct = pctFromScroll()
+    const cur = rendition.location || null
+    const pct = pctFromScroll(cur)
     if (pct === null) return
     let loc = ''
     try {
-      const cur = rendition.currentLocation()
       loc = (cur && cur.start && cur.start.cfi) || ''
     } catch (e) {
       /* ignore */
@@ -737,6 +766,7 @@ onMounted(async () => {
       await rendition.display()
     }
     disableTrim()
+    lightenLocate()
     if (startTarget) setTimeout(() => alignToTarget(startTarget), 260)
     // 章节内读到哪儿，按上次存的百分比再校准一次
     if (props.startPct > 0.005) setTimeout(() => alignByPct(), 400)
