@@ -286,9 +286,8 @@ final class ShelfScreen {
             Util.toast(act, "实体书请在手机端查看");
             return;
         }
-        if (!ext.equals("epub") && !ext.equals("txt")) {
-            if (ext.equals("pdf")) Util.toast(act, "电纸版暂不支持 PDF，请在手机端阅读");
-            else Util.toast(act, "电纸版暂只支持 EPUB / TXT（这本是 ." + (ext.length() == 0 ? "未知格式" : ext) + "）");
+        if (!ext.equals("epub") && !ext.equals("txt") && !ext.equals("pdf")) {
+            Util.toast(act, "电纸版暂只支持 EPUB / TXT / PDF（这本是 ." + (ext.length() == 0 ? "未知格式" : ext) + "）");
             return;
         }
         if (b.filename.length() == 0) {

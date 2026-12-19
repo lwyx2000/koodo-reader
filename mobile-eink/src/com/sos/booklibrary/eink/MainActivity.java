@@ -20,6 +20,7 @@ public class MainActivity extends Activity {
     private ShelfScreen shelf;
     private SettingsScreen settings;
     private ReaderScreen reader;
+    private PdfReaderScreen pdfReader;
     private int showing = -1;
 
     @Override
@@ -66,31 +67,33 @@ public class MainActivity extends Activity {
     }
 
     void onLogout() {
-        if (reader != null) {
-            reader.destroy();
-            reader = null;
-        }
+        destroyReaders();
         shelf.reset();
         showLogin();
     }
 
+    private void destroyReaders() {
+        if (reader != null) { reader.destroy(); reader = null; }
+        if (pdfReader != null) { pdfReader.destroy(); pdfReader = null; }
+    }
+
     void openReader(Book b) {
-        if (reader != null) {
-            reader.destroy();
-            reader = null;
-        }
-        reader = new ReaderScreen(this, b);
+        destroyReaders();
         showing = SCREEN_READER;
-        setScreen(reader);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        reader.open();
+        if ("pdf".equals(b.ext())) {
+            pdfReader = new PdfReaderScreen(this, b);
+            setScreen(pdfReader);
+            pdfReader.open();
+        } else {
+            reader = new ReaderScreen(this, b);
+            setScreen(reader);
+            reader.open();
+        }
     }
 
     void closeReader() {
-        if (reader != null) {
-            reader.destroy();
-            reader = null;
-        }
+        destroyReaders();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         showShelf();
     }
@@ -103,13 +106,14 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         if (reader != null) reader.onPauseSave();
+        if (pdfReader != null) pdfReader.onPauseSave();
     }
 
     @Override
     public void onBackPressed() {
-        if (showing == SCREEN_READER && reader != null) {
-            reader.requestClose();
-            return;
+        if (showing == SCREEN_READER) {
+            if (reader != null) { reader.requestClose(); return; }
+            if (pdfReader != null) { pdfReader.requestClose(); return; }
         }
         if (showing == SCREEN_SETTINGS) {
             showShelf();
@@ -120,7 +124,7 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (showing == SCREEN_READER && reader != null) {
+        if (showing == SCREEN_READER && (reader != null || pdfReader != null)) {
             int code = event.getKeyCode();
             if (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP
                     || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
@@ -129,14 +133,15 @@ public class MainActivity extends Activity {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     boolean next = code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_DPAD_RIGHT
                             || code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_SPACE;
-                    if (next) reader.nextPage();
-                    else reader.prevPage();
+                    if (reader != null) { if (next) reader.nextPage(); else reader.prevPage(); }
+                    else if (pdfReader != null) { if (next) pdfReader.nextPage(); else pdfReader.prevPage(); }
                 }
                 return true;
             }
             if (code == KeyEvent.KEYCODE_BACK) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) return true;
-                reader.requestClose();
+                if (reader != null) reader.requestClose();
+                else if (pdfReader != null) pdfReader.requestClose();
                 return true;
             }
         }

@@ -35,13 +35,26 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/apk" "$ROOT/apk"
   "$(m "$OUT/res.zip")"
 
 # 2. javac（Java 8 语法，d8 负责脱糖到 API 19）
+#    把 PDFium 官方 .class 也放进 classpath，PdfReaderScreen 才能引用 PdfiumCore/Size
 find "$ROOT/src" "$OUT/gen" -name '*.java' | while read -r f; do m "$f"; done > "$OUT/sources.txt"
-if ! "$JDK/bin/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -classpath "$(m "$AJ")" -d "$(m "$OUT/classes")" "@$(m "$OUT/sources.txt")" > "$OUT/javac.log" 2>&1; then
+JCP="$(m "$AJ")"
+if [ -d "$ROOT/prebuilt/classes" ]; then JCP="$JCP;$(m "$ROOT/prebuilt/classes")"; fi
+if ! "$JDK/bin/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -classpath "$JCP" -d "$(m "$OUT/classes")" "@$(m "$OUT/sources.txt")" > "$OUT/javac.log" 2>&1; then
   echo "[eink] javac 失败："
   cat "$OUT/javac.log"
   exit 1
 fi
 grep -av "bootstrap class path\|obsolete\|bootstrap\|^注:" "$OUT/javac.log" | head -20 || true
+
+# 2b. 合入 PDFium 官方 .class（PdfiumCore + 内部类 + Size/异常），
+#     它们不引用 AndroidX/support，可在 API 19 上直接跑；PdfDocument 主类用上面的重写版。
+if [ -d "$ROOT/prebuilt/classes" ]; then
+  ( cd "$ROOT/prebuilt/classes" && find . -name '*.class' ) | while read -r f; do
+    mkdir -p "$OUT/classes/$(dirname "$f")"
+    cp "$ROOT/prebuilt/classes/$f" "$OUT/classes/$f"
+  done
+  echo "[eink] 已合入 PDFium .class"
+fi
 
 # 3. d8 → classes.dex
 find "$OUT/classes" -name '*.class' | while read -r f; do m "$f"; done > "$OUT/classes.txt"
@@ -49,11 +62,21 @@ find "$OUT/classes" -name '*.class' | while read -r f; do m "$f"; done > "$OUT/c
   --release --min-api 19 --lib "$(m "$AJ")" \
   --output "$(m "$OUT/dex")" "@$(m "$OUT/classes.txt")"
 
-# 4. 把 classes.dex 塞进 APK
-( cd "$OUT" && python -c "
-import zipfile
+# 4. 把 classes.dex 和 PDFium 的 armeabi-v7a 原生库塞进 APK
+( cd "$OUT" && ROOT_P="$ROOT" python -c "
+import zipfile, os
 z = zipfile.ZipFile('base.apk', 'a', zipfile.ZIP_DEFLATED)
 z.write('dex/classes.dex', 'classes.dex')
+libdir = os.path.join(os.environ['ROOT_P'], 'jniLibs', 'armeabi-v7a')
+if os.path.isdir(libdir):
+    for so in sorted(os.listdir(libdir)):
+        if so.endswith('.so'):
+            # 原生库不压缩，Android 才能直接 mmap 加载
+            zi = zipfile.ZipInfo('lib/armeabi-v7a/' + so)
+            zi.compress_type = zipfile.ZIP_STORED
+            with open(os.path.join(libdir, so), 'rb') as fh:
+                z.writestr(zi, fh.read())
+            print('[eink] so:', so)
 z.close()
 " )
 

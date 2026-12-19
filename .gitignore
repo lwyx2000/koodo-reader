@@ -90,3 +90,6 @@ mobile-eink/apk/
 # 电纸版（Android 4.4 原生构建）
 mobile-eink/build/
 mobile-eink/apk/
+
+# 电纸版下载的第三方原始包（构建产物在 jniLibs/prebuilt，已入库）
+mobile-eink/.tmp/

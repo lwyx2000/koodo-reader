@@ -1,0 +1,490 @@
+package com.sos.booklibrary.eink;
+
+import android.content.DialogInterface;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import com.shockwave.pdfium.PdfDocument;
+import com.shockwave.pdfium.PdfiumCore;
+import com.shockwave.pdfium.util.Size;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 电纸版 PDF 阅读器：用 PDFium（原生 .so，纯 CPU 渲染，不依赖 WebView/GPU）
+ * 一页一页渲染成 Bitmap，左右滑翻页。PDF 是固定版面，不支持改字号/夜间模式。
+ */
+final class PdfReaderScreen extends FrameLayout {
+    private static final int ST_LOADING = 0;
+    private static final int ST_READY = 1;
+    private static final int ST_ERROR = 2;
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+
+    private final MainActivity act;
+    final Book book;
+
+    private final PdfView pageView;
+    private final LinearLayout topBar;
+    private final LinearLayout bottomBar;
+    private final TextView tvProgress;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private int state = ST_LOADING;
+    private String stateMsg = "正在加载…";
+    private boolean destroyed = false;
+
+    private PdfiumCore core;
+    private PdfDocument doc;
+    private ParcelFileDescriptor fd;
+    private int pageCount = 0;
+    private int pageIdx = 0;
+    private Bitmap pageBitmap;
+    private boolean rendering = false;
+    private int renderW = 0, renderH = 0;
+
+    private final int sidePad;
+    private final int topPad;
+    private final int bottomPad;
+
+    private boolean chromeVisible = true;
+
+    private final Runnable saveTask = new Runnable() {
+        public void run() {
+            saveProgressNow(false);
+        }
+    };
+
+    PdfReaderScreen(MainActivity act, Book book) {
+        super(act);
+        this.act = act;
+        this.book = book;
+        setBackgroundColor(Util.PAPER);
+        sidePad = Util.dp(act, 24);
+        topPad = Util.dp(act, 22);
+        bottomPad = Util.dp(act, 54);
+
+        pageView = new PdfView(act);
+        addView(pageView, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        // 顶栏：返回 / 书名 / 跳页
+        topBar = new LinearLayout(act);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Util.PAPER_RAISED);
+        topBar.setPadding(Util.dp(act, 10), Util.dp(act, 8), Util.dp(act, 10), Util.dp(act, 8));
+        TextView back = Util.chip(act, "‹ 返回");
+        back.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { requestClose(); }
+        });
+        topBar.addView(back);
+        TextView title = Util.text(act, book.title, 16, Util.INK_STRONG, true);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = Util.llp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.weight = 1;
+        tlp.leftMargin = Util.dp(act, 10);
+        tlp.rightMargin = Util.dp(act, 10);
+        topBar.addView(title, tlp);
+        TextView jump = Util.chip(act, "跳页");
+        jump.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { showJumpDialog(); }
+        });
+        topBar.addView(jump);
+        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        topLp.gravity = Gravity.TOP;
+        addView(topBar, topLp);
+
+        // 底栏：进度 / 上一页 下一页
+        bottomBar = new LinearLayout(act);
+        bottomBar.setOrientation(LinearLayout.VERTICAL);
+        bottomBar.setBackgroundColor(Util.PAPER_RAISED);
+        View divider = new View(act);
+        divider.setBackgroundColor(Util.LINE);
+        bottomBar.addView(divider, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Math.max(1, Util.dp(act, 1))));
+        tvProgress = Util.text(act, "", 12, Util.MUTED, false);
+        tvProgress.setGravity(Gravity.CENTER);
+        tvProgress.setPadding(0, Util.dp(act, 7), 0, Util.dp(act, 3));
+        bottomBar.addView(tvProgress, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        String[] labels = {"上一页", "跳页", "下一页"};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView b = Util.text(act, labels[i], 15, Util.INK, false);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(0, Util.dp(act, 12), 0, Util.dp(act, 12));
+            b.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) {
+                    if (idx == 0) prevPage();
+                    else if (idx == 1) showJumpDialog();
+                    else nextPage();
+                }
+            });
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT);
+            blp.weight = 1;
+            row.addView(b, blp);
+        }
+        bottomBar.addView(row, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams botLp = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        botLp.gravity = Gravity.BOTTOM;
+        addView(bottomBar, botLp);
+    }
+
+    // ---------------- 打开 / 下载 / 加载 ----------------
+
+    void open() {
+        state = ST_LOADING;
+        stateMsg = "正在准备…";
+        pageView.invalidate();
+        File dir = new File(act.getFilesDir(), "books");
+        final File file = new File(dir, book.id + ".pdf");
+        if (file.exists() && file.length() > 0) {
+            startLoad(file);
+            return;
+        }
+        stateMsg = "正在下载《" + book.title + "》…";
+        pageView.invalidate();
+        String url = "/api/files/" + Api.enc(book.filename) + "?token=" + Api.enc(Prefs.token(act));
+        Api.download(act, url, file, new Api.DlCb() {
+            public void onProgress(int pct) {
+                if (destroyed || state != ST_LOADING) return;
+                stateMsg = "正在下载《" + book.title + "》… " + pct + "%";
+                pageView.invalidate();
+            }
+            public void onDone(boolean ok, String err) {
+                if (destroyed) return;
+                if (!ok) { setError("下载失败：" + err); return; }
+                startLoad(file);
+            }
+        });
+    }
+
+    private void startLoad(final File file) {
+        state = ST_LOADING;
+        stateMsg = "正在打开 PDF…";
+        pageView.invalidate();
+        WORKER.execute(new Runnable() {
+            public void run() {
+                try {
+                    final PdfiumCore c = new PdfiumCore(act);
+                    final ParcelFileDescriptor pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+                    final PdfDocument d = c.newDocument(pfd);
+                    final int n = c.getPageCount(d);
+                    if (n <= 0) throw new Exception("这个 PDF 没有页面");
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (destroyed) { closeDoc(c, d, pfd); return; }
+                            core = c;
+                            doc = d;
+                            fd = pfd;
+                            pageCount = n;
+                            state = ST_READY;
+                            resolveStart();
+                        }
+                    });
+                } catch (final Throwable t) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (destroyed) return;
+                            String m = t.getMessage();
+                            if (m == null || m.length() == 0) m = t.getClass().getSimpleName();
+                            setError("打不开 PDF：" + m);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /** 起点：优先本地进度里的页码，其次服务端进度（einkpdf:页 或 百分比折算） */
+    private void resolveStart() {
+        JSONObject lp = Prefs.getProgress(act, book.id);
+        long localAt = lp != null ? lp.optLong("t", 0) : 0;
+        long serverAt = Util.parseIso(book.progressAt);
+        String loc;
+        double pct;
+        if (lp != null && (serverAt == 0 || localAt >= serverAt)) {
+            loc = lp.optString("l", "");
+            pct = lp.optDouble("p", 0);
+        } else {
+            loc = book.progressLocation;
+            pct = book.progress;
+        }
+        int page = 0;
+        if (loc != null && loc.startsWith("einkpdf:")) {
+            try { page = Integer.parseInt(loc.substring(8)); } catch (Exception e) { page = 0; }
+        } else if (!(loc != null && loc.startsWith("eink:")) && pct > 0) {
+            page = (int) Math.round(pct / 100.0 * (pageCount - 1));
+        }
+        pageIdx = Math.max(0, Math.min(pageCount - 1, page));
+        renderCurrentPage();
+    }
+
+    private void setError(String msg) {
+        state = ST_ERROR;
+        stateMsg = msg;
+        pageView.invalidate();
+    }
+
+    // ---------------- 渲染 ----------------
+
+    private void renderCurrentPage() {
+        if (core == null || doc == null || state != ST_READY || rendering) return;
+        final int availW = Math.max(120, pageView.getWidth() - sidePad * 2);
+        final int availH = Math.max(120, pageView.getHeight() - topPad - bottomPad);
+        if (pageView.getWidth() <= 0 || pageView.getHeight() <= 0) {
+            // 视图还没量好，等尺寸确定
+            pageView.post(new Runnable() {
+                public void run() { renderCurrentPage(); }
+            });
+            return;
+        }
+        rendering = true;
+        final int idx = pageIdx;
+        WORKER.execute(new Runnable() {
+            public void run() {
+                Bitmap bm = null;
+                try {
+                    Size size = core.getPageSize(doc, idx);
+                    float scale = Math.min((float) availW / size.getWidth(), (float) availH / size.getHeight());
+                    int w = Math.max(1, Math.round(size.getWidth() * scale));
+                    int h = Math.max(1, Math.round(size.getHeight() * scale));
+                    // 4.4 设备内存小，限制单页位图不超过约 1600px 宽
+                    if (w > 1600) { h = (int) ((long) h * 1600 / w); w = 1600; }
+                    bm = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+                    core.renderPageBitmap(doc, bm, idx, 0, 0, w, h);
+                    final Bitmap fbm = bm;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (!destroyed && idx == pageIdx) {
+                                if (pageBitmap != null && pageBitmap != fbm) pageBitmap.recycle();
+                                pageBitmap = fbm;
+                                renderW = fbm.getWidth();
+                                renderH = fbm.getHeight();
+                            } else if (fbm != null) {
+                                fbm.recycle();
+                            }
+                        }
+                    });
+                } catch (final Throwable t) {
+                    if (bm != null) bm.recycle();
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (!destroyed) setError("渲染第 " + (idx + 1) + " 页失败：" + String.valueOf(t.getMessage()));
+                        }
+                    });
+                } finally {
+                    rendering = false;
+                }
+            }
+        });
+    }
+
+    // ---------------- 翻页与进度 ----------------
+
+    void nextPage() {
+        if (state != ST_READY || rendering) return;
+        if (pageIdx + 1 < pageCount) {
+            pageIdx++;
+            afterTurn();
+        } else {
+            Util.toast(act, "已经是最后一页");
+        }
+    }
+
+    void prevPage() {
+        if (state != ST_READY || rendering) return;
+        if (pageIdx > 0) {
+            pageIdx--;
+            afterTurn();
+        } else {
+            Util.toast(act, "已经是第一页");
+        }
+    }
+
+    private void afterTurn() {
+        pageView.invalidate();
+        updateProgressViews();
+        ui.removeCallbacks(saveTask);
+        ui.postDelayed(saveTask, 1200);
+        renderCurrentPage();
+    }
+
+    private void updateProgressViews() {
+        if (pageCount <= 0) return;
+        double pct = pageIdx * 100.0 / Math.max(1, pageCount - 1);
+        tvProgress.setText(String.format(Locale.US, "%.1f%% · 第 %d/%d 页",
+                pct, pageIdx + 1, pageCount));
+    }
+
+    private void saveProgressNow(boolean push) {
+        if (state != ST_READY || pageCount <= 0) return;
+        double pct = Math.round(pageIdx * 100.0 / Math.max(1, pageCount - 1) * 100) / 100.0;
+        String loc = "einkpdf:" + pageIdx;
+        book.progress = pct;
+        book.progressLocation = loc;
+        book.progressAt = Util.nowIso();
+        Prefs.saveProgress(act, book.id, pct, loc);
+        if (push) {
+            Prefs.enqueueProgress(act, book.id, pct, loc);
+            Api.flushProgress(act);
+        }
+        act.onProgress(book);
+    }
+
+    void onPauseSave() {
+        ui.removeCallbacks(saveTask);
+        saveProgressNow(true);
+    }
+
+    void requestClose() {
+        ui.removeCallbacks(saveTask);
+        saveProgressNow(true);
+        act.closeReader();
+    }
+
+    void destroy() {
+        destroyed = true;
+        ui.removeCallbacksAndMessages(null);
+        if (pageBitmap != null) {
+            pageBitmap.recycle();
+            pageBitmap = null;
+        }
+        closeDoc(core, doc, fd);
+        core = null;
+        doc = null;
+        fd = null;
+    }
+
+    private static void closeDoc(PdfiumCore c, PdfDocument d, ParcelFileDescriptor pfd) {
+        try { if (c != null && d != null) c.closeDocument(d); } catch (Exception e) { /* ignore */ }
+        try { if (pfd != null) pfd.close(); } catch (Exception e) { /* ignore */ }
+    }
+
+    private void showJumpDialog() {
+        if (state != ST_READY) return;
+        final android.widget.EditText et = new android.widget.EditText(act);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setHint("页码 1-" + pageCount);
+        et.setText(String.valueOf(pageIdx + 1));
+        new android.app.AlertDialog.Builder(act)
+                .setTitle("跳到指定页")
+                .setView(et)
+                .setPositiveButton("前往", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        try {
+                            int p = Integer.parseInt(et.getText().toString()) - 1;
+                            if (p < 0) p = 0;
+                            if (p >= pageCount) p = pageCount - 1;
+                            if (p != pageIdx) { pageIdx = p; afterTurn(); }
+                        } catch (Exception e) {
+                            Util.toast(act, "请输入数字页码");
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void toggleChrome() {
+        chromeVisible = !chromeVisible;
+        topBar.setVisibility(chromeVisible ? VISIBLE : GONE);
+        bottomBar.setVisibility(chromeVisible ? VISIBLE : GONE);
+        pageView.invalidate();
+    }
+
+    // ---------------- 绘制 ----------------
+
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint footPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private boolean paintsReady = false;
+
+    private void ensurePaints() {
+        if (paintsReady) return;
+        paintsReady = true;
+        textPaint.setColor(Util.INK_STRONG);
+        textPaint.setTextSize(Util.dp(act, 16));
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        footPaint.setColor(Util.MUTED);
+        footPaint.setTextSize(Util.dp(act, 12));
+    }
+
+    private final class PdfView extends View {
+        private float downX, downY;
+        private boolean tracking;
+
+        PdfView(MainActivity a) { super(a); }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            ensurePaints();
+            int w = getWidth(), h = getHeight();
+            if (state != ST_READY) {
+                textPaint.setColor(Util.INK);
+                canvas.drawText(stateMsg, w / 2f, h / 2f, textPaint);
+                return;
+            }
+            if (pageBitmap == null || pageBitmap.isRecycled()) {
+                textPaint.setColor(Util.INK);
+                canvas.drawText("正在渲染第 " + (pageIdx + 1) + " 页…", w / 2f, h / 2f, textPaint);
+                return;
+            }
+            int availW = w - sidePad * 2;
+            int availH = h - topPad - bottomPad;
+            float scale = Math.min((float) availW / renderW, (float) availH / renderH);
+            int dw = Math.round(renderW * scale), dh = Math.round(renderH * scale);
+            int left = (w - dw) / 2;
+            int top = topPad + (availH - dh) / 2;
+            android.graphics.RectF dst = new android.graphics.RectF(left, top, left + dw, top + dh);
+            canvas.drawBitmap(pageBitmap, null, dst, null);
+            updateProgressViews();
+            float fy = h - Util.dp(act, 20);
+            String foot = String.format(Locale.US, "第 %d/%d 页 · 左滑下一页 右滑上一页", pageIdx + 1, pageCount);
+            footPaint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(foot, w / 2f, fy, footPaint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = e.getX(); downY = e.getY(); tracking = true; return true;
+            }
+            if (action == MotionEvent.ACTION_UP && tracking) {
+                tracking = false;
+                float dx = e.getX() - downX;
+                float dy = e.getY() - downY;
+                if (Math.abs(dx) > Util.dp(act, 56) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                    if (dx < 0) nextPage(); else prevPage();
+                } else if (Math.abs(dx) < Util.dp(act, 24) && Math.abs(dy) < Util.dp(act, 24)) {
+                    float x = e.getX();
+                    if (x < getWidth() * 0.3f) prevPage();
+                    else if (x > getWidth() * 0.7f) nextPage();
+                    else toggleChrome();
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_CANCEL) tracking = false;
+            return true;
+        }
+    }
+}

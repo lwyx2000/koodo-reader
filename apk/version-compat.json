@@ -1,14 +1,13 @@
 {
-  "version": "1.5.58",
-  "versionCode": 11,
-  "filename": "book-library-compat.apk",
+  "version": "1.6.0",
+  "versionCode": 12,
+  "filename": "book-library-eink.apk",
   "notes": [
-    "修复：EPUB 带插图时下滑看新内容会「刷新」跳一下——现在章节排版前就按正文宽度把每张插图的大小定好，图片加载完不再把正文顶走，滑到图文页时已经是最终版面",
-    "修复：插图正好在屏幕最上沿时偶尔往回跳一点点",
-    "老设备（Android 4.4.2 / 内置 Chromium 53 内核）同样生效",
-    "普通用户隐藏实体书，汇总页改显示自己的阅读记录；独立安装包，可与标准版同时安装"
+    "兼容版改用纯原生电纸版内核：不依赖 WebView / Crosswalk，Android 4.4.2（如 Leadpie X1 墨水屏）可稳定运行，不再因图形内核崩溃",
+    "新增 PDF 阅读：按页显示、左右滑翻页、跳页；EPUB / TXT 仍为左右滑分页，进度与书库同步",
+    "此版本为独立安装包（包名 com.sos.booklibrary.eink），与旧兼容版可并存"
   ],
-  "builtAt": "2026-12-19T13:03:33.243Z",
-  "size": 33458978,
-  "sha256": "a9a1d22801890288387e90860f7fb90a7682a2fb65bc1cab1f0376314bd9bd12"
+  "builtAt": "2026-12-19T13:45:00.000Z",
+  "size": 6218813,
+  "sha256": "f0f60347ad579ea39c598dd46c0eb7c851790b8e3deb5fbf1f402c23f985a1f3"
 }
