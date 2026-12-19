@@ -43,6 +43,8 @@ final class PdfReaderScreen extends FrameLayout {
     private final LinearLayout topBar;
     private final LinearLayout bottomBar;
     private final TextView tvProgress;
+    // 切边/反色/对比三个开关按钮（显示当前状态，避免"点了没反应/还原"的错觉）
+    private final TextView[] toggleBtns = new TextView[3];
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -57,8 +59,6 @@ final class PdfReaderScreen extends FrameLayout {
     private int pageIdx = 0;
     private Bitmap pageBitmap;
     private boolean rendering = false;
-    private int renderW = 0, renderH = 0;
-    private boolean pageNeedsInvert = false; // 当前页位图未内建反色、需 onDraw 用 ColorMatrix 反转
     // 全书统一切边框 {左,上,右,下 留白比例}；采样多页取中位数，避免个别大图页把边界撑大
     private volatile float[] cropRect = null;
     private boolean cropComputed = false;
@@ -133,6 +133,7 @@ final class PdfReaderScreen extends FrameLayout {
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView b = Util.text(act, labels[i], 15, Util.INK, false);
+            if (i >= 1 && i <= 3) toggleBtns[i - 1] = b; // 切边/反色/对比，用于显示开关状态
             b.setGravity(Gravity.CENTER);
             b.setPadding(0, Util.dp(act, 12), 0, Util.dp(act, 12));
             b.setOnClickListener(new OnClickListener() {
@@ -140,12 +141,14 @@ final class PdfReaderScreen extends FrameLayout {
                     if (idx == 0) prevPage();
                     else if (idx == 1) {
                         Prefs.setPdfAutoCrop(act, !Prefs.pdfAutoCrop(act));
+                        refreshToggleLabels();
                         renderCurrentPage();
                     } else if (idx == 2) {
                         Prefs.setNightMode(act, !Prefs.nightMode(act));
                         act.applyThemeAndRebuild();
                     } else if (idx == 3) {
                         Prefs.setPdfHighContrast(act, !Prefs.pdfHighContrast(act));
+                        refreshToggleLabels();
                         renderCurrentPage();
                     } else nextPage();
                 }
@@ -154,6 +157,7 @@ final class PdfReaderScreen extends FrameLayout {
             blp.weight = 1;
             row.addView(b, blp);
         }
+        refreshToggleLabels();
         bottomBar.addView(row, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         FrameLayout.LayoutParams botLp = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         botLp.gravity = Gravity.BOTTOM;
@@ -341,7 +345,6 @@ final class PdfReaderScreen extends FrameLayout {
                 Bitmap bm = null;
                 try {
                     Size size = core.getPageSize(doc, idx);
-                    float baseScale = Math.min((float) availW / size.getWidth(), (float) availH / size.getHeight());
                     boolean hc = Prefs.pdfHighContrast(act);
                     boolean invert = Prefs.nightMode(act);
                     // 切边只在开关打开、且全书基准已算好时才用；否则整页显示
@@ -352,17 +355,16 @@ final class PdfReaderScreen extends FrameLayout {
                     core.openPage(doc, idx);
                     final Bitmap[] holder = new Bitmap[1];
                     final boolean[] needInvert = new boolean[1];
-                    renderPageInto(size, baseScale, idx, hc, invert, crop, holder, needInvert);
+                    // 1:1 物理像素直出：把显示区尺寸传进去，渲染器直接按此尺寸渲染裁剪区，
+                    // 输出位图就等于屏幕上要显示的像素数，onDraw 无需再缩放。
+                    renderPageInto(size, availW, availH, idx, hc, invert, crop, holder, needInvert);
                     final Bitmap fbm = holder[0];
-                    pageNeedsInvert = needInvert[0];
                     bm = fbm;
                     ui.post(new Runnable() {
                         public void run() {
                             if (!destroyed && idx == pageIdx) {
                                 if (pageBitmap != null && pageBitmap != fbm) pageBitmap.recycle();
                                 pageBitmap = fbm;
-                                renderW = fbm.getWidth();
-                                renderH = fbm.getHeight();
                                 // 关键：位图渲染好后必须主动请求重绘。之前只赋值不 invalidate，
                                 // 界面会一直停在「正在渲染第 X 页」，直到用户点返回/翻页触发
                                 // afterTurn() 里的 invalidate 才画出来——看起来就像卡住。
@@ -386,51 +388,74 @@ final class PdfReaderScreen extends FrameLayout {
         });
     }
 
-    /** 渲染单页到 holder[0]。高对比走 ARGB_8888+抖动二值化，OOM 自动降级；needInvert 表示需 onDraw 反色。 */
-    private void renderPageInto(Size size, float baseScale, int idx, boolean hc, boolean invert, float[] crop,
-                                Bitmap[] holder, boolean[] needInvert) {
-        if (hc) {
-            float scale = baseScale * 1.6f;
-            int w = Math.max(1, Math.round(size.getWidth() * scale));
-            int h = Math.max(1, Math.round(size.getHeight() * scale));
-            final int MAX_EDGE = 1800;
-            if (w > MAX_EDGE || h > MAX_EDGE) {
-                float k = MAX_EDGE / (float) Math.max(w, h);
-                w = Math.max(1, Math.round(w * k));
-                h = Math.max(1, Math.round(h * k));
-            }
-            Bitmap raw = null;
-            try {
-                raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                core.renderPageBitmap(doc, raw, idx, 0, 0, w, h, true);
-                holder[0] = EinkEnhancer.enhanceForEink(raw, EinkEnhancer.MODE_OTSU, invert, crop);
-                needInvert[0] = false; // 反色已烘焙进位图
-            } catch (OutOfMemoryError oom) {
-                if (raw != null) { try { raw.recycle(); } catch (Exception e) { /* ignore */ } raw = null; }
-                holder[0] = renderPlain(size, baseScale, idx, crop);
-                needInvert[0] = invert;
-            } finally {
-                if (raw != null) raw.recycle();
-            }
-        } else {
-            holder[0] = renderPlain(size, baseScale, idx, crop);
-            needInvert[0] = invert;
-        }
-    }
+    /**
+     * 1:1 物理像素直出：cropRect 反推内容框（页面坐标），让 PDFium 直接把裁剪区
+     * 渲染到"显示区物理像素"大小的位图，onDraw 无需再缩放，彻底消除插值模糊。
+     *
+     * PDFium 的 renderPageBitmap(..., startX, startY, sizeX, sizeY, aa) 参数含义：
+     *   startX/startY/sizeX/sizeY 是 PDF 页面坐标（point），描述渲染的源矩形；
+     *   PDFium 把这个源矩形等比铺满目标 bitmap。
+     * 因此：源矩形取内容框，bitmap 尺寸取显示区像素（按内容框宽高比 contain），
+     * 二者宽高比一致 → 1:1 映射，无拉伸。
+     *
+     * hc 决定增强档位（0 标准 / 2 加黑），invert 在增强时烘焙进位图。
+     */
+    private void renderPageInto(Size size, int availW, int availH, int idx, boolean hc, boolean invert,
+                                float[] crop, Bitmap[] holder, boolean[] needInvert) {
+        int pageWpt = size.getWidth(), pageHpt = size.getHeight(); // 页面 point 尺寸
 
-    /** 普通渲染：RGB_565，最长边 1600；按统一框切边。 */
-    private Bitmap renderPlain(Size size, float baseScale, int idx, float[] crop) {
-        int w = Math.max(1, Math.round(size.getWidth() * baseScale));
-        int h = Math.max(1, Math.round(size.getHeight() * baseScale));
-        if (w > 1600) { h = (int) ((long) h * 1600 / w); w = 1600; }
-        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
-        core.renderPageBitmap(doc, b, idx, 0, 0, w, h);
+        // 内容框（页面坐标 point）。crop 为四边留白比例 {l,t,r,b}
+        float sxPt = 0f, syPt = 0f, exPt = pageWpt, eyPt = pageHpt;
         if (crop != null) {
-            Bitmap cropped = EinkEnhancer.cropForPlain(b, crop);
-            if (cropped != b) b.recycle();
-            return cropped;
+            sxPt = pageWpt * crop[0];
+            syPt = pageHpt * crop[1];
+            exPt = pageWpt * (1f - crop[2]);
+            eyPt = pageHpt * (1f - crop[3]);
+            if (exPt - sxPt < pageWpt * 0.2f || eyPt - syPt < pageHpt * 0.2f) {
+                sxPt = 0f; syPt = 0f; exPt = pageWpt; eyPt = pageHpt; // 框异常，退回整页
+            }
         }
-        return b;
+        int srcX = Math.max(0, Math.round(sxPt));
+        int srcY = Math.max(0, Math.round(syPt));
+        int srcW = Math.max(1, Math.min(pageWpt, Math.round(exPt)) - srcX);
+        int srcH = Math.max(1, Math.min(pageHpt, Math.round(eyPt)) - srcY);
+
+        // 输出位图 = 内容框按显示区 contain 后的物理像素尺寸（1:1 目标）
+        float fit = Math.min((float) availW / srcW, (float) availH / srcH);
+        int outW = Math.max(1, Math.round(srcW * fit));
+        int outH = Math.max(1, Math.round(srcH * fit));
+        // 显存护栏：单张最长边 2000，正常 822×1200 远低于此
+        final int MAX_EDGE = 2000;
+        if (outW > MAX_EDGE || outH > MAX_EDGE) {
+            float k = MAX_EDGE / (float) Math.max(outW, outH);
+            outW = Math.max(1, Math.round(outW * k));
+            outH = Math.max(1, Math.round(outH * k));
+        }
+
+        Bitmap raw = null;
+        try {
+            raw = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            // PDFium 把 (srcX,srcY,srcW,srcH) 源矩形渲染到整张 raw；raw 尺寸按内容框比例，
+            // 源矩形比例一致 → 1:1，输出即显示像素，onDraw 整数坐标贴图。
+            core.renderPageBitmap(doc, raw, idx, srcX, srcY, srcW, srcH, true);
+            // 原地增强：文字页 LUT 压黑漂白+窄灰阶，插图页保层次；反色烘焙进位图
+            int boldLevel = hc ? 2 : 0;
+            EinkEnhancer.enhanceForEink(raw, EinkEnhancer.MODE_OTSU, boldLevel, invert);
+            holder[0] = raw;
+            needInvert[0] = false; // 反色已在增强时烘焙，onDraw 不再用 ColorMatrix
+            raw = null; // 所有权交给 holder
+        } catch (OutOfMemoryError oom) {
+            // 极端降级：缩小到 70% 重试一次，仍失败则报错由上层处理
+            if (raw != null) { try { raw.recycle(); } catch (Exception e) { /* ignore */ } raw = null; }
+            int lowW = Math.max(1, outW * 7 / 10), lowH = Math.max(1, outH * 7 / 10);
+            Bitmap low = Bitmap.createBitmap(lowW, lowH, Bitmap.Config.ARGB_8888);
+            core.renderPageBitmap(doc, low, idx, srcX, srcY, srcW, srcH, false);
+            EinkEnhancer.enhanceForEink(low, EinkEnhancer.MODE_OTSU, 0, invert);
+            holder[0] = low;
+            needInvert[0] = false;
+        } finally {
+            if (raw != null) raw.recycle();
+        }
     }
 
     // ---------------- 翻页与进度 ----------------
@@ -546,32 +571,26 @@ final class PdfReaderScreen extends FrameLayout {
         pageView.invalidate();
     }
 
+    /** 开关按钮显示"✓"标示当前是否开启，切边/反色/对比一眼可见。 */
+    private void refreshToggleLabels() {
+        if (toggleBtns[0] != null) toggleBtns[0].setText(Prefs.pdfAutoCrop(act) ? "切边✓" : "切边");
+        if (toggleBtns[1] != null) toggleBtns[1].setText(Prefs.nightMode(act) ? "反色✓" : "反色");
+        if (toggleBtns[2] != null) toggleBtns[2].setText(Prefs.pdfHighContrast(act) ? "对比✓" : "对比");
+    }
+
     // ---------------- 绘制 ----------------
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint footPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    // 页面位图缩放绘制：开滤波，避免位图缩放到屏幕尺寸时产生最近邻锯齿
-    private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    // 普通模式反色用（高对比模式的反色已在生成位图时完成）
-    private final Paint invertPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private boolean invertPaintReady = false;
+    // 1:1 物理像素贴图：关滤波（不插值）、关 dither（防 Android 4.4 在某些表面自动抖动）
+    private final Paint bmpPaint = new Paint();
     private boolean paintsReady = false;
-
-    private void ensureInvertPaint() {
-        if (invertPaintReady) return;
-        android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix(new float[]{
-                -1, 0, 0, 0, 255,
-                0, -1, 0, 0, 255,
-                0, 0, -1, 0, 255,
-                0, 0, 0, 1, 0
-        });
-        invertPaint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
-        invertPaintReady = true;
-    }
 
     private void ensurePaints() {
         if (paintsReady) return;
         paintsReady = true;
+        bmpPaint.setFilterBitmap(false);
+        bmpPaint.setDither(false);
         textPaint.setColor(Util.INK_STRONG);
         textPaint.setTextSize(Util.dp(act, 16));
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -590,29 +609,26 @@ final class PdfReaderScreen extends FrameLayout {
             super.onDraw(canvas);
             ensurePaints();
             int w = getWidth(), h = getHeight();
+            boolean inv = Prefs.nightMode(act);
+            // 背景铺纯白/纯黑（反色时），避免位图周围露出底色的灰边
+            canvas.drawColor(inv ? 0xFF000000 : 0xFFFFFFFF);
             if (state != ST_READY) {
-                textPaint.setColor(Util.INK);
+                textPaint.setColor(inv ? 0xFFFFFFFF : Util.INK);
                 canvas.drawText(stateMsg, w / 2f, h / 2f, textPaint);
                 return;
             }
             if (pageBitmap == null || pageBitmap.isRecycled()) {
-                textPaint.setColor(Util.INK);
+                textPaint.setColor(inv ? 0xFFFFFFFF : Util.INK);
                 canvas.drawText("正在渲染第 " + (pageIdx + 1) + " 页…", w / 2f, h / 2f, textPaint);
                 return;
             }
             int availW = w - sidePad * 2;
             int availH = h - topPad - bottomPad;
-            float scale = Math.min((float) availW / renderW, (float) availH / renderH);
-            int dw = Math.round(renderW * scale), dh = Math.round(renderH * scale);
-            int left = (w - dw) / 2;
-            int top = topPad + (availH - dh) / 2;
-            android.graphics.RectF dst = new android.graphics.RectF(left, top, left + dw, top + dh);
-            if (pageNeedsInvert) {
-                ensureInvertPaint();
-                canvas.drawBitmap(pageBitmap, null, dst, invertPaint);
-            } else {
-                canvas.drawBitmap(pageBitmap, null, dst, bmpPaint);
-            }
+            // 位图已是按显示区 contain 出的物理像素尺寸，这里只做居中偏移。
+            // 必须用整数坐标：任何 .5 像素偏移都会触发 Canvas 亚像素插值导致发虚。
+            int left = (w - pageBitmap.getWidth()) >> 1;
+            int top = topPad + ((availH - pageBitmap.getHeight()) >> 1);
+            canvas.drawBitmap(pageBitmap, left, top, bmpPaint);
             updateProgressViews();
             float fy = h - Util.dp(act, 20);
             String foot = String.format(Locale.US, "第 %d/%d 页 · 左滑下一页 右滑上一页", pageIdx + 1, pageCount);

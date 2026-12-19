@@ -3,8 +3,13 @@ package com.sos.booklibrary.eink;
 import android.graphics.Bitmap;
 
 /**
- * 墨水屏 PDF 文字增强：灰度 → 二值化(Otsu / Sauvola) → 膨胀加粗 → 纯黑白位图。
- * 纯 Java int[] 像素运算，API 19 兼容，不依赖 GPU / RenderScript。
+ * 墨水屏 PDF 文字增强（API 19 兼容，纯 Java int[] 运算，无 GPU / RenderScript）。
+ *
+ * 核心理念（Leadpie X1 等 16 级灰度电纸书）：
+ *   极黑字芯(0) + 极白纸底(255) + 窄带灰阶抗锯齿 + 1:1 物理像素 —— 不用 1bit 抖动、不硬二值化。
+ *
+ * 流程：自适应底色估计 → 内容边界检测（跳过页眉/页脚/页码/装订黑线）→
+ *       Soft Min-Filter 柔和加粗 → 自适应黑度拉伸 LUT（芯部压黑、纸底漂白、边缘窄灰阶）。
  */
 final class EinkEnhancer {
     static final int MODE_OTSU = 0;      // 白底黑字文字版（默认，快）
@@ -13,76 +18,90 @@ final class EinkEnhancer {
     private EinkEnhancer() {}
 
     /**
-     * 生成增强后的位图；src 不会被修改，调用方负责回收 src。
-     * 输出用 RGB_565 纯黑白（省一半内存）。
+     * 原地增强 raw（写回同一张位图，不额外分配 out；822×1200 单张仅约 3.9MB）。
+     * boldLevel: 0=标准(矢量字已很黑)，2=加黑，4=超黑(模糊扫描件)。
      * invert=true 时输出白字黑底。
-     * cropRect 为全书统一切边比例 {left,top,right,bottom}（0~1，right/bottom 是"距右/下的留白比例"），
-     * 传 null 表示不切边。二值化用误差扩散抖动替代硬阈值+膨胀，边缘平滑无锯齿。
+     * 自动判别文字页/插图页：插图页跳过加粗与激进拉伸，避免插图变死黑。
      */
-    static Bitmap enhanceForEink(Bitmap src, int mode, boolean invert, float[] cropRect) {
-        int w = src.getWidth(), h = src.getHeight(), n = w * h;
-        int[] buf = new int[n];
-        src.getPixels(buf, 0, w, 0, 0, w, h);
-        for (int i = 0; i < n; i++) buf[i] = luminance(buf[i]);
+    static void enhanceForEink(Bitmap raw, int mode, int boldLevel, boolean invert) {
+        int w = raw.getWidth(), h = raw.getHeight(), n = w * h;
+        int[] px = new int[n];
+        raw.getPixels(px, 0, w, 0, 0, w, h);
+        int[] gray = new int[n];
+        for (int i = 0; i < n; i++) gray[i] = luminance(px[i]);
 
-        if (mode == MODE_ADAPTIVE) {
-            applyAdaptive(buf, w, h);
-        } else {
-            int t = otsu(buf, n);
-            dither(buf, w, h, t); // 误差扩散：纯黑白，但边缘视觉平滑
+        boolean imagePage = isImageHeavy(gray, n);
+        int[] lut = buildLut(gray, n, imagePage, boldLevel);
+
+        // 加粗只作用于文字页；插图页 boldLevel 视为 0
+        int effBold = imagePage ? 0 : boldLevel;
+        if (effBold > 0) softMin(gray, w, h, effBold);
+
+        // 直接写回灰阶：文字页 LUT 只有 0/255（边缘窄灰阶），插图页保留 0~255 层次。
+        // 反色在写回时按 255-g 翻转，字芯/纸底一并反相。
+        for (int i = 0; i < n; i++) {
+            int g = lut[gray[i]];
+            if (invert) g = 255 - g;
+            px[i] = 0xFF000000 | (g << 16) | (g << 8) | g;
         }
-
-        int[] box = resolveBox(cropRect, w, h);
-        int left = box[0], top = box[1], right = box[2], bottom = box[3];
-        int cw = right - left + 1, ch = bottom - top + 1;
-        int black = invert ? 0xFFFFFFFF : 0xFF000000;
-        int white = invert ? 0xFF000000 : 0xFFFFFFFF;
-        Bitmap out = Bitmap.createBitmap(cw, ch, Bitmap.Config.RGB_565);
-        int[] px = new int[cw * ch];
-        for (int y = 0; y < ch; y++) {
-            int s = (top + y) * w + left, d = y * cw;
-            for (int x = 0; x < cw; x++) px[d + x] = buf[s + x] < 128 ? black : white;
-        }
-        out.setPixels(px, 0, cw, 0, 0, cw, ch);
-        return out;
+        raw.setPixels(px, 0, w, 0, 0, w, h);
     }
-
-    /** 把统一切边比例换算成像素框；cropRect=null 返回整页。 */
-    private static int[] resolveBox(float[] cropRect, int w, int h) {
-        if (cropRect == null || cropRect.length < 4) return new int[]{0, 0, w - 1, h - 1};
-        int left = clamp(Math.round(cropRect[0] * w), 0, w - 1);
-        int top = clamp(Math.round(cropRect[1] * h), 0, h - 1);
-        int right = clamp(w - 1 - Math.round(cropRect[2] * w), left + 1, w - 1);
-        int bottom = clamp(h - 1 - Math.round(cropRect[3] * h), top + 1, h - 1);
-        return new int[]{left, top, right, bottom};
-    }
-
-    private static int clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-    private static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
     /**
-     * Floyd-Steinberg 误差扩散抖动：把灰度量化成纯黑/白，同时把量化误差传给邻像素，
-     * 边缘区域形成黑白点阵，视觉上平滑无硬锯齿——电子纸/打印的标准抗锯齿做法。
+     * 构建 256 级 LUT：字芯压到 0、纸底漂到 255、中间保留窄带灰阶抗锯齿。
+     * 文字页用 Otsu 求分界，加粗档位越高字芯上限越高（越黑越饱满）。
      */
-    private static void dither(int[] g, int w, int h, int t) {
+    private static int[] buildLut(int[] gray, int n, boolean imagePage, int boldLevel) {
+        int[] lut = new int[256];
+        if (imagePage) {
+            // 插图页：只做温和对比拉伸，保留灰阶层次，绝不死黑
+            for (int g = 0; g < 256; g++) lut[g] = clamp((g - 128) * 112 / 100 + 128, 0, 255);
+            return lut;
+        }
+        int t = otsu(gray, n);
+        // 字芯上限：标准 160 / 加黑 168 / 超黑 175（用户可调档位）
+        int blackCut = 160 + (boldLevel >= 4 ? 15 : (boldLevel >= 2 ? 8 : 0));
+        if (blackCut > t + 70) blackCut = t + 70; // 浅色文字页防止整体压黑
+        if (blackCut < t) blackCut = t;           // 不能低于分界，保证字芯够黑
+        int whiteCut = Math.min(255, blackCut + 46); // 窄带灰阶宽度
+        for (int g = 0; g < 256; g++) {
+            if (g <= blackCut) lut[g] = 0;
+            else if (g >= whiteCut) lut[g] = 255;
+            else lut[g] = (g - blackCut) * 255 / (whiteCut - blackCut);
+        }
+        return lut;
+    }
+
+    /**
+     * 柔和小半径加粗（Soft Min-Filter）：取 3×3 邻域最小值按 mix 比例混合，
+     * 比硬膨胀柔和，笔画边缘不会长出方块锯齿。
+     */
+    private static void softMin(int[] g, int w, int h, int level) {
+        int mix = level >= 4 ? 85 : (level >= 2 ? 62 : 40); // 百分制混合强度
+        int[] tmp = new int[g.length];
         for (int y = 0; y < h; y++) {
             int row = y * w;
             for (int x = 0; x < w; x++) {
                 int i = row + x;
-                int old = g[i];
-                if (old >= 250) continue; // 纯白背景保持干净，不扩散噪点
-                int nv = old >= t ? 255 : 0;
-                g[i] = nv;
-                int e = old - nv;
-                if (x + 1 < w) g[i + 1] = clamp255(g[i + 1] + (e * 7) / 16);
-                if (y + 1 < h) {
-                    int nx = i + w;
-                    if (x > 0) g[nx - 1] = clamp255(g[nx - 1] + (e * 3) / 16);
-                    g[nx] = clamp255(g[nx] + (e * 5) / 16);
-                    if (x + 1 < w) g[nx + 1] = clamp255(g[nx + 1] + e / 16);
-                }
+                int mn = g[i];
+                if (x > 0 && g[i - 1] < mn) mn = g[i - 1];
+                if (x < w - 1 && g[i + 1] < mn) mn = g[i + 1];
+                if (y > 0 && g[i - w] < mn) mn = g[i - w];
+                if (y < h - 1 && g[i + w] < mn) mn = g[i + w];
+                tmp[i] = (g[i] * (100 - mix) + mn * mix) / 100;
             }
         }
+        System.arraycopy(tmp, 0, g, 0, g.length);
+    }
+
+    /** 判别插图页：中间调像素（非纯黑白）占比高视为插图。纯文字页抗锯齿中间调通常 < 12%。 */
+    private static boolean isImageHeavy(int[] g, int n) {
+        int mid = 0;
+        for (int i = 0; i < n; i++) {
+            int v = g[i];
+            if (v > 24 && v < 232) mid++;
+        }
+        return mid * 100 > n * 16;
     }
 
     /**
@@ -94,7 +113,7 @@ final class EinkEnhancer {
         int[] g = new int[n];
         src.getPixels(g, 0, w, 0, 0, w, h);
         for (int i = 0; i < n; i++) g[i] = luminance(g[i]);
-        int[] b = findContentBounds(g, w, h, 1);
+        int[] b = findContentBounds(g, w, h);
         if (b == null) return null;
         return new float[]{
                 b[0] / (float) w,
@@ -105,43 +124,71 @@ final class EinkEnhancer {
     }
 
     /**
-     * 普通模式（未二值化）按统一框切边，保留原灰度像素。
-     * cropRect=null 时返回 src 本身，调用方不要误回收。
+     * 自适应内容边界检测：
+     *  1) 估算纸张底色，ink 阈值 = 底色 - 40（泛黄扫描件也稳）；
+     *  2) 行投影阈值按行宽 2%，避免噪点/页眉横线卡死边界；
+     *  3) 跳过上下 14% 区域内的孤立窄带（页码、页眉）——与正文之间有空白隔离带；
+     *  4) 跳过左右边缘的装订黑线（贴边且连续高墨迹的列）；
+     *  5) 内容区 < 40% 视为不可靠返回 null。
      */
-    static Bitmap cropForPlain(Bitmap src, float[] cropRect) {
-        if (cropRect == null) return src;
-        int w = src.getWidth(), h = src.getHeight(), n = w * h;
-        int[] box = resolveBox(cropRect, w, h);
-        int left = box[0], top = box[1], right = box[2], bottom = box[3];
-        int cw = right - left + 1, ch = bottom - top + 1;
-        int[] buf = new int[n];
-        src.getPixels(buf, 0, w, 0, 0, w, h);
-        Bitmap out = Bitmap.createBitmap(cw, ch, Bitmap.Config.RGB_565);
-        int[] px = new int[cw * ch];
-        for (int y = 0; y < ch; y++) {
-            System.arraycopy(buf, (top + y) * w + left, px, y * cw, cw);
-        }
-        out.setPixels(px, 0, cw, 0, 0, cw, ch);
-        return out;
-    }
+    static int[] findContentBounds(int[] g, int w, int h) {
+        int paper = estimatePaper(g, w, h);
+        int inkTh = Math.max(40, paper - 40);
 
-    /** 找内容包围盒。mode=0：值为 0 算内容（二值化后）；mode=1：灰度<200 算内容。
-     *  用行/列投影避开孤立噪点，四周各留 0.5% 安全边距；内容区小于 40% 视为不可靠，返回 null。 */
-    private static int[] findContentBounds(int[] vals, int w, int h, int mode) {
         int[] rowCnt = new int[h], colCnt = new int[w];
         for (int y = 0; y < h; y++) {
             int row = y * w;
             for (int x = 0; x < w; x++) {
-                int v = vals[row + x];
-                boolean ink = mode == 0 ? (v == 0) : (v < 200);
-                if (ink) { rowCnt[y]++; colCnt[x]++; }
+                if (g[row + x] < inkTh) { rowCnt[y]++; colCnt[x]++; }
             }
         }
-        int rowTh = Math.max(2, w / 150), colTh = Math.max(2, h / 150);
-        int top = 0; while (top < h && rowCnt[top] < rowTh) top++;
-        int bottom = h - 1; while (bottom > top && rowCnt[bottom] < rowTh) bottom--;
-        int left = 0; while (left < w && colCnt[left] < colTh) left++;
-        int right = w - 1; while (right > left && colCnt[right] < colTh) right--;
+
+        int rowTh = Math.max(3, w * 2 / 100);  // 行宽 2%
+        int colTh = Math.max(3, h * 2 / 100);
+        boolean[] rowInk = new boolean[h];
+        for (int y = 0; y < h; y++) rowInk[y] = rowCnt[y] >= rowTh;
+
+        int topZoneEnd = h * 14 / 100;
+        int botZoneStart = h - topZoneEnd;
+        int narrow = Math.max(4, h / 100); // 孤立窄带最大高度
+        int top = -1, bottom = -1;
+        for (int y = 0; y < h; y++) {
+            if (!rowInk[y]) continue;
+            int run = 0;
+            while (y + run < h && rowInk[y + run]) run++;
+            // 顶部区域的孤立窄带（页码/页眉）跳过
+            if (y < topZoneEnd && run < narrow) { y += run - 1; continue; }
+            if (top < 0) top = y;
+            bottom = y + run - 1;
+            y += run - 1;
+        }
+        // 底部末尾孤立窄带（页码）跳过：回退到上一个正文段
+        if (bottom >= botZoneStart) {
+            int s = bottom;
+            while (s > 0 && rowInk[s]) s--;
+            if (bottom - s < narrow) {
+                int e = s - 1;
+                while (e > 0 && !rowInk[e]) e--;
+                if (e > 0) {
+                    int e2 = e;
+                    while (e2 > 0 && rowInk[e2]) e2--;
+                    bottom = e2;
+                }
+            }
+        }
+        if (top < 0 || bottom <= top) return null;
+
+        // 列边界：跳过左右装订黑线（贴边且连续高墨迹）
+        int left = -1, right = -1;
+        int edgeZone = w * 8 / 100;
+        for (int x = 0; x < w; x++) {
+            boolean binding = colCnt[x] > h * 55 / 100 && (x < edgeZone || x >= w - edgeZone);
+            if (binding || colCnt[x] < colTh) continue;
+            if (left < 0) left = x;
+            right = x;
+        }
+        if (left < 0 || right <= left) return null;
+
         int padX = Math.max(2, w / 200), padY = Math.max(2, h / 200);
         left = Math.max(0, left - padX); right = Math.min(w - 1, right + padX);
         top = Math.max(0, top - padY); bottom = Math.min(h - 1, bottom + padY);
@@ -149,10 +196,26 @@ final class EinkEnhancer {
         return new int[]{left, top, right, bottom};
     }
 
-    private static int luminance(int px) {
-        int r = (px >> 16) & 0xFF, g = (px >> 8) & 0xFF, b = px & 0xFF;
-        return (r * 299 + g * 587 + b * 114 + 500) / 1000;
+    /** 估算纸张底色：上/中/下三条水平带的亮度中位数，再取三者的中位数。 */
+    private static int estimatePaper(int[] g, int w, int h) {
+        int[] band = new int[w];
+        int[] med = new int[3];
+        int[] ys = {h / 6, h / 2, h * 5 / 6};
+        for (int b = 0; b < 3; b++) {
+            System.arraycopy(g, ys[b] * w, band, 0, w);
+            java.util.Arrays.sort(band);
+            med[b] = band[w / 2];
+        }
+        java.util.Arrays.sort(med);
+        return med[1];
     }
+
+    private static int luminance(int px) {
+        int r = (px >> 16) & 0xFF, gg = (px >> 8) & 0xFF, b = px & 0xFF;
+        return (r * 299 + gg * 587 + b * 114 + 500) / 1000;
+    }
+
+    private static int clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
     /** 大津法全局阈值：只依赖 256 级直方图，O(N+256)。 */
     static int otsu(int[] gray, int len) {
@@ -176,94 +239,5 @@ final class EinkEnhancer {
             if (var > maxVar) { maxVar = var; best = t; }
         }
         return best;
-    }
-
-    /** Sauvola 局部自适应：先在 1/4 分辨率图上算阈值场，再双线性插值回全尺寸。 */
-    private static void applyAdaptive(int[] gray, int w, int h) {
-        int dw = Math.max(8, w / 4), dh = Math.max(8, h / 4);
-        int[] small = new int[dw * dh];
-        for (int sy = 0; sy < dh; sy++) {
-            int y = Math.min(h - 1, sy * 4);
-            for (int sx = 0; sx < dw; sx++) {
-                small[sy * dw + sx] = gray[y * w + Math.min(w - 1, sx * 4)];
-            }
-        }
-        int[] thr = sauvolaSmall(small, dw, dh, 9, 0.08f, 128f);
-        for (int y = 0; y < h; y++) {
-            float fy = y / 4f;
-            int sy = (int) fy;
-            float wy = fy - sy;
-            if (sy >= dh - 1) { sy = dh - 2; wy = 1f; }
-            for (int x = 0; x < w; x++) {
-                float fx = x / 4f;
-                int sx = (int) fx;
-                float wx = fx - sx;
-                if (sx >= dw - 1) { sx = dw - 2; wx = 1f; }
-                int a = thr[sy * dw + sx], b = thr[sy * dw + sx + 1];
-                int c = thr[(sy + 1) * dw + sx], d = thr[(sy + 1) * dw + sx + 1];
-                float t = (a * (1 - wx) + b * wx) * (1 - wy) + (c * (1 - wx) + d * wx) * wy;
-                gray[y * w + x] = gray[y * w + x] >= t ? 255 : 0;
-            }
-        }
-    }
-
-    /** 积分图加速的 Sauvola：T = m * (1 + k * (sigma/R - 1))。 */
-    private static int[] sauvolaSmall(int[] g, int w, int h, int r, float k, float R) {
-        int W = w + 1, H = h + 1;
-        long[] sum = new long[W * H], sq = new long[W * H];
-        for (int y = 1; y < H; y++) {
-            long rowS = 0, rowQ = 0;
-            for (int x = 1; x < W; x++) {
-                int v = g[(y - 1) * w + (x - 1)];
-                rowS += v;
-                rowQ += (long) v * v;
-                sum[y * W + x] = sum[(y - 1) * W + x] + rowS;
-                sq[y * W + x] = sq[(y - 1) * W + x] + rowQ;
-            }
-        }
-        int[] out = new int[w * h];
-        for (int y = 0; y < h; y++) {
-            int y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r);
-            for (int x = 0; x < w; x++) {
-                int x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
-                int n = (y1 - y0 + 1) * (x1 - x0 + 1);
-                long s = sum[(y1 + 1) * W + x1 + 1] - sum[y0 * W + x1 + 1]
-                        - sum[(y1 + 1) * W + x0] + sum[y0 * W + x0];
-                long q = sq[(y1 + 1) * W + x1 + 1] - sq[y0 * W + x1 + 1]
-                        - sq[(y1 + 1) * W + x0] + sq[y0 * W + x0];
-                float m = (float) s / n;
-                float var = (float) q / n - m * m;
-                if (var < 0f) var = 0f;
-                float dev = (float) Math.sqrt(var);
-                out[y * w + x] = (int) (m * (1f + k * (dev / R - 1f)));
-            }
-        }
-        return out;
-    }
-
-    /** 形态学膨胀：level=1 十字形（温和），level=2 3x3 全向（更粗）。 */
-    private static void dilate(int[] bin, int w, int h, int level) {
-        boolean[] black = new boolean[w * h], dst = new boolean[w * h];
-        for (int i = 0; i < bin.length; i++) black[i] = (bin[i] == 0);
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int i = y * w + x;
-                boolean b = black[i];
-                if (!b) {
-                    if (x > 0 && black[i - 1]) b = true;
-                    else if (x < w - 1 && black[i + 1]) b = true;
-                    else if (y > 0 && black[i - w]) b = true;
-                    else if (y < h - 1 && black[i + w]) b = true;
-                    if (!b && level >= 2) {
-                        if (x > 0 && y > 0 && black[i - w - 1]) b = true;
-                        else if (x < w - 1 && y > 0 && black[i - w + 1]) b = true;
-                        else if (x > 0 && y < h - 1 && black[i + w - 1]) b = true;
-                        else if (x < w - 1 && y < h - 1 && black[i + w + 1]) b = true;
-                    }
-                }
-                dst[i] = b;
-            }
-        }
-        for (int i = 0; i < bin.length; i++) bin[i] = dst[i] ? 0 : 255;
     }
 }

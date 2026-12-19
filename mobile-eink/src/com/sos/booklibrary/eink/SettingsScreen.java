@@ -323,11 +323,12 @@ final class SettingsScreen {
 
     private void buildAboutCard() {
         LinearLayout card = addCard("关于");
-        card.addView(Util.text(act, "拾卷电纸版 1.6.5", 16, Util.INK_STRONG, true));
+        card.addView(Util.text(act, "拾卷电纸版 1.6.6", 16, Util.INK_STRONG, true));
         TextView desc = Util.text(act,
                 "专为 Android 4.4 墨水屏设备（如 Leadpie X1）打造的原生简化版，界面沿用纸色 · 墨色 · 赭石。\n\n"
                         + "支持：书架与搜索、EPUB / TXT 阅读（含插图、目录、字号行距）、PDF 阅读（按页显示、左右滑翻页、跳页、墨水屏高对比增强、自动切边放大正文）、反色模式（白字黑底）、阅读进度与书库同步。\n\n"
-                        + "PDF 为固定版面，不支持改字号；在阅读页底栏可切换切边、反色与高对比。不支持 MOBI / CBZ 等格式，以及导入、书库管理（请在手机端或电脑端操作）。",
+                        + "PDF 为固定版面，不支持改字号；在阅读页底栏可切换切边、反色与高对比。不支持 MOBI / CBZ 等格式，以及导入、书库管理（请在手机端或电脑端操作）。\n\n"
+                        + "提示：阅读时请保持系统为「普通 / 高清刷新」模式；A2 极速模式会由硬件强制黑白抖动，抵消软件的灰阶抗锯齿效果。",
                 13, Util.MUTED, false);
         desc.setLineSpacing(Util.dp(act, 5), 1f);
         card.addView(desc, Util.llp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, Util.dp(act, 8), 0, 0));
