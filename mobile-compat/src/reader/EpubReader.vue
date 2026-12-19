@@ -217,6 +217,35 @@ function readImageSize(buf) {
         i += 2 + len
       }
     }
+    // SVG：不是二进制头，按文本读 <svg> 标签上的 width/height，缺失则用 viewBox 宽高。
+    // 只认无单位/px/pt 的纯数字（百分比宽度无从得知像素尺寸，返回 null 走 CSS 自适应）。
+    if (u.length > 16) {
+      let txt = ''
+      const n = Math.min(u.length, 4096)
+      for (let i = 0; i < n; i++) txt += String.fromCharCode(u[i])
+      const svgAt = txt.toLowerCase().indexOf('<svg')
+      if (svgAt > -1) {
+        const gt = txt.indexOf('>', svgAt)
+        const tag = gt > svgAt ? txt.slice(svgAt, gt) : txt.slice(svgAt)
+        const dim = (name) => {
+          const m = tag.match(new RegExp(name + '\\s*=\\s*["\']\\s*([\\d.]+)\\s*(px|pt)?\\s*["\']', 'i'))
+          if (!m) return 0
+          const v = parseFloat(m[1])
+          if (!(v > 0)) return 0
+          return m[2] && m[2].toLowerCase() === 'pt' ? (v * 4) / 3 : v
+        }
+        let w = dim('width')
+        let h = dim('height')
+        if (!(w > 0) || !(h > 0)) {
+          const vb = tag.match(/viewBox\s*=\s*["\']\s*[-\\d.]+[\\s,]+[-\\d.]+[\\s,]+([\\d.]+)[\\s,]+([\\d.]+)/i)
+          if (vb) {
+            w = parseFloat(vb[1]) || 0
+            h = parseFloat(vb[2]) || 0
+          }
+        }
+        if (w > 0 && h > 0) return { w, h }
+      }
+    }
   } catch (e) {
     /* 头解析失败就当未知尺寸 */
   }
@@ -251,20 +280,65 @@ function imgDims(url) {
   })
 }
 
-/** 正文可见宽度：与 epub.js contents.size 一致——容器宽，body 左右各留 宽/12 */
+/** 正文实际内容宽度（像素）：优先量已显示章节 body 的内容宽（扣掉 padding），
+ *  它已经把 epub.js 注入的 宽/12 边距和书里自己的样式都算进去了；
+ *  章节还没进 iframe（首次预载）时退回 epub.js 的默认算法：容器宽两侧各留 宽/12 → 5/6。 */
 function textBoxWidth() {
+  try {
+    const m = rendition && rendition.manager
+    const views = m && m.views && typeof m.views.all === 'function' ? m.views.all() : []
+    for (let i = 0; i < views.length; i++) {
+      const v = views[i]
+      if (!v || !v.displayed || !v.contents) continue
+      const doc = v.contents.document
+      const body = doc && doc.body
+      const win = doc && doc.defaultView
+      if (!body || !win) continue
+      const cs = win.getComputedStyle(body)
+      const bw = body.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+      if (bw > 40) return bw
+    }
+  } catch (e) {
+    /* 量不到就走默认估算 */
+  }
   const w = host.value && host.value.clientWidth ? host.value.clientWidth : window.innerWidth || 0
-  return w > 0 ? (w * 5) / 6 : 0
+  return w > 0 ? Math.round((w * 5) / 6) : 0
 }
 
-/** 把 img 框成「按正文宽度缩放后的实际尺寸」，保留书里原有内联样式里其它声明 */
+/** 把 img 框成「按正文宽度缩放后的实际尺寸」，保留书里原有内联样式里其它声明。
+ *  宽高都按同一比例算（不分别取整后各算各的），避免取整误差累积成变形。 */
 function setImgBox(img, d, textW) {
   if (!d || !(d.w > 0) || !(d.h > 0) || !(textW > 0)) return
   const w = Math.min(d.w, textW)
-  const h = Math.round((w * d.h) / d.w)
-  let keep = (img.getAttribute('style') || '').replace(/(^|;)\s*(width|height)\s*:[^;]*/gi, '')
+  const h = Math.max(1, Math.round((w * d.h) / d.w))
+  const wOut = Math.max(1, Math.round(w * 100) / 100)
+  let keep = (img.getAttribute('style') || '').replace(/(^|;)\s*(width|height|max-width)\s*:[^;]*/gi, '')
   keep = keep.replace(/^;+|;+$/g, '').trim()
-  img.setAttribute('style', (keep ? keep.replace(/;$/, '') + ';' : '') + 'width:' + Math.round(w * 100) / 100 + 'px;height:' + h + 'px')
+  // 书里/主题里的 img{max-width:...} 会把宽度压窄而写死的高度不变 → 变形；
+  // 占位宽度已按正文宽度算好，内联统一压回 100% 盖掉书里更小的 max-width。
+  img.setAttribute('style', (keep ? keep.replace(/;$/, '') + ';' : '') + 'width:' + wOut + 'px;height:' + h + 'px;max-width:100%')
+}
+
+/** 资源相对路径归一化：去 query/hash、URL 解码、消掉 ./ 和 ../ 段 */
+function normResPath(p) {
+  let s = String(p || '').split('#')[0].split('?')[0]
+  try {
+    s = decodeURIComponent(s)
+  } catch (e) {
+    /* 非法转义就按原样比较 */
+  }
+  const parts = []
+  const segs = s.split('/')
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i]
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (parts.length) parts.pop()
+      continue
+    }
+    parts.push(seg)
+  }
+  return parts.join('/')
 }
 
 /** 给章节文档里的每张插图定好尺寸；onlyCached=true 时只用已量过的图（同步改样式） */
@@ -278,6 +352,9 @@ function sizeImagesInDoc(doc, section, textW, onlyCached) {
   } catch (e) {
     return null
   }
+  if (!rel || !rel.length) return null
+  const relNorm = []
+  for (let k = 0; k < rel.length; k++) relNorm.push(normResPath(rel[k]))
   let imgs
   try {
     imgs = doc.getElementsByTagName('img')
@@ -290,7 +367,25 @@ function sizeImagesInDoc(doc, section, textW, onlyCached) {
     let src = ''
     try { src = img.getAttribute('src') || '' } catch (e) { src = '' }
     if (!src) continue
-    const idx = rel.indexOf(src)
+    // 书里 src 可能写 ../Images/x.png、./x.png、带 %20 或根路径前缀，逐段比对归一化后的相对路径
+    const ns = normResPath(src)
+    let idx = -1
+    for (let k = 0; k < relNorm.length; k++) {
+      if (relNorm[k] === ns) { idx = k; break }
+    }
+    if (idx < 0 && ns) {
+      // 还匹配不上就按「后缀互相包含」兜底，只在唯一命中时采用（避免同名图错配）
+      let hit = -1
+      let count = 0
+      for (let k = 0; k < relNorm.length; k++) {
+        const rk = relNorm[k]
+        if (rk && (rk.endsWith('/' + ns) || ns.endsWith('/' + rk))) {
+          hit = k
+          count++
+        }
+      }
+      if (count === 1) idx = hit
+    }
     if (idx < 0) continue
     const url = res.replacementUrls[idx]
     if (!url || typeof url !== 'string') continue
@@ -314,7 +409,7 @@ function reserveImageSizes(doc, section) {
   return undefined
 }
 
-/** 旋转屏幕/改窗口宽度后，缓存的章节文档也要按新宽度更新插图尺寸，否则会变形 */
+/** 旋转屏幕/改窗口宽度/改边距后，缓存文档与已在屏 iframe 里的插图都要按新正文宽度重定尺寸 */
 function restyleCachedImageSizes() {
   const textW = textBoxWidth()
   if (!(textW > 0)) return
@@ -325,6 +420,18 @@ function restyleCachedImageSizes() {
     } catch (e) {
       /* ignore */
     }
+  }
+  // 已显示的章节是独立 DOM（iframe），改缓存文档影响不到它，单独同步一遍
+  try {
+    const views = rendition && rendition.manager && rendition.manager.views ? rendition.manager.views.all() : []
+    for (let i = 0; i < views.length; i++) {
+      const v = views[i]
+      if (!v || !v.section || !v.contents) continue
+      const doc = v.contents.document
+      if (doc) sizeImagesInDoc(doc, v.section, textW, true)
+    }
+  } catch (e) {
+    /* ignore */
   }
 }
 
@@ -414,8 +521,10 @@ function guardScroll(c) {
     return
   }
   const now = Date.now()
-  // 自己刚改过、或者手还在屏幕上（含刚抬手），都算正常滚动
-  if (now < guardUntil || now - lastTouchAt < 700) {
+  // 自己刚改过、或者手还在屏幕上（含刚抬手，含快速滑动后惯性滑行的一段），都算正常滚动。
+  // 窗口给到 2.2s：真机快速甩动时 touch 早结束、惯性还在滚，700ms 太短会把正常前进
+  // 当成「异常倒退」掐断/拉回
+  if (now < guardUntil || now - lastTouchAt < 2200) {
     guardTop = top
     return
   }
@@ -479,6 +588,86 @@ function tuneContinuous() {
   const offset = Math.max(900, Math.round(box * 2.5))
   m.settings.offset = offset
   m.settings.offsetDelta = Math.round(offset / 2)
+
+  // —— 下滑「刷新 / 突然跳到后面」的两处根子都在 epub.js 的连续滚动管理里 ——
+
+  // 1) 接章节的时机：epub.js 默认只要 scrollTop < 2.5 屏（offset）就往视口上方 prepend
+  //    上一章。等于你刚在某章开头往下读，它正往你头顶硬插一整章；这章里图片/字体稍晚
+  //    到位一变高，就得靠补偿 scrollTop 把你按回原位，补偿晚一帧或算错一点，就是肉眼
+  //    看到的「手一松刷地跳到后面去了」。改成：往下读只往后 append，不再往头顶插章；
+  //    只有真回到最顶端（scrollTop <= 2）才把上一章接到上面，一次只接一章。
+  if (!m.__rdCheck) {
+    m.__rdCheck = true
+    m.check = function () {
+      const horizontal = this.settings.axis === 'horizontal'
+      const delta = this.settings.offset || 0
+      const bounds = this._bounds || {}
+      const container = this.container
+      const offset = horizontal ? container.scrollLeft : container.scrollTop
+      const visibleLength = horizontal ? Math.floor(bounds.width) : bounds.height
+      const contentLength = horizontal ? container.scrollWidth : container.scrollHeight
+      const newViews = []
+      if (offset + visibleLength + delta >= contentLength) {
+        const last = this.views.last()
+        const next = last && last.section && last.section.next && last.section.next()
+        if (next) newViews.push(this.append(next))
+      }
+      if (offset <= 2) {
+        const first = this.views.first()
+        const prev = first && first.section && first.section.prev && first.section.prev()
+        if (prev) newViews.push(this.prepend(prev))
+      }
+      if (newViews.length) {
+        return Promise.all(newViews.map((view) => view.display(this.request)))
+          .then(() => this.check())
+          .then(() => this.update(delta), (err) => err)
+      }
+      this.q.enqueue(
+        function () {
+          this.update()
+        }.bind(this)
+      )
+      return Promise.resolve(false)
+    }
+  }
+
+  // 2) 上方章节变高只补一次：epub.js 的 prepend 每收到一次 resized 就 counter() 补一次
+  //    scrollTop，而我们的 watchGrowth（章内图片变高补偿）也在补——两套叠加会补两倍：
+  //    上方插图变高 400px，scrollTop 被 +400 又 +400，正在读的正文直接往前跳 400px，
+  //    看上去就是「刷新成后面一段的内容」。
+  //    这里把 epub.js 的 counter 关掉（关掉的是它给已插章节反复补位的那条路，
+  //    也包括 tuneContinuous 之前就 prepend 好的章节），上方章节的所有高度变化
+  //    （包括刚插进来的 0→H）统一交给 observeViewElement 按元素真实高度差补，
+  //    只此一套，补的总是「最终实际高度」，不会因为 resized 分几次来而补多/补少。
+  m.counter = function () {}
+  if (!m.__rdPrependOnce) {
+    m.__rdPrependOnce = true
+    m.prepend = function (section) {
+      const view = this.createView(section)
+      // 在章节还空着的时候就盯上它：0→H 的撑开和之后每次变高/变矮都由元素级补偿负责
+      observeViewElement(view)
+      view.on('resized', () => {
+        view.expanded = true
+      })
+      view.on('axis', (axis) => this.updateAxis(axis))
+      view.on('writingMode', (mode) => this.updateWritingMode(mode))
+      this.views.prepend(view)
+      view.onDisplayed = this.afterDisplayed.bind(this)
+      return view
+    }
+  }
+  // 往后追加的章节也提前盯上元素高度：刚追加时高度 0→H 在视口下方不算「上方变了」，
+  // 但它之后被滚到上方、再变高/变矮时（图片重排、字体晚到）同样要由元素级补偿兜住；
+  // 不挂的话要等它某次进入可见区 m.update 才被 observeViewElement 看到，中间可能漏一次。
+  if (!m.__rdAppendOnce && typeof m.append === 'function') {
+    m.__rdAppendOnce = true
+    const origAppend = m.append
+    m.append = function (section) {
+      const view = origAppend.call(this, section)
+      observeViewElement(view)
+      return view
+    }
+  }
   // epub.js 的 update() 把「回收不显示的章节」交给队列，而队列每帧只跑一个任务；
   // 滑动时每次停顿都会排一批 destroy 任务，等它们慢慢执行时人早已滑到上面去了，
   // 结果刚显示好的章节又被前面排下的销毁任务干掉、下一轮再重新渲染整章（往回翻时
@@ -497,6 +686,7 @@ function tuneContinuous() {
         const view = views[i]
         const visible = this.isVisible(view, off, off, container)
         if (visible) {
+          observeViewElement(view)
           if (!view.displayed) {
             const p = view.display(this.request)
             pending.push(
@@ -509,8 +699,17 @@ function tuneContinuous() {
             view.show()
           }
         } else if (view.displayed) {
-          if (idle) view.destroy()
-          else skipped = true
+          if (idle) {
+            // 回收 iframe 前把当前真实高度钉在元素上：element 一旦塌成 0 高，上方章节消失
+            // 几百上千像素，后面的正文被整体拉上来，正在读的位置就漂走/闪一下
+            const el = view.element
+            const h = el ? el.getBoundingClientRect().height : 0
+            if (el && h > 0) el.style.height = h + 'px'
+            try { view.destroy() } catch (e) { /* ignore */ }
+            if (el && h > 0 && !el.style.height) el.style.height = h + 'px'
+          } else {
+            skipped = true
+          }
         }
       }
       // 滚动中先不回收，等手指彻底停下来再清一次，内存不会随阅读章节无限涨
@@ -528,6 +727,7 @@ function tuneContinuous() {
     }
   }
   const views = m.views && typeof m.views.all === 'function' ? m.views.all() : []
+  for (let i = 0; i < views.length; i++) observeViewElement(views[i])
   const proto = views[0] && Object.getPrototypeOf(views[0])
   if (!proto || proto.__rdLightShow) return
   proto.__rdLightShow = true
@@ -699,15 +899,53 @@ function saveLocations() {
   }
 }
 
-/* ---------- 滚动位置锚定 ----------
-   epub.js 只在「把上一章插到正文前面」时补偿 scrollTop；章节里的图片加载完成、
-   字体晚到位导致 iframe 变高时，它只改高度、不补偿滚动位置，正在读的内容就被
-   顶下去，看起来就是「先看到下面的内容，然后上面的内容又滑下来」。真机上图片
-   解码慢、字体加载晚，所以只有手机会偶发，桌面几乎看不到。
-   这里用 ResizeObserver 盯每章的真实高度变化，自己把位置补回来。 */
+/* ---------- 滚动位置锚定：全局只保留「一套补偿」 ----------
+   epub.js 自己的 counter、浏览器的 scroll anchoring、我们自己的补偿，三套都抢 scrollTop，
+   叠加时就会把正文往前推两倍（见 tuneContinuous 注释）。这里统一规则：
+   - 「整章都在视口上方」的章节高度变化（插入、图片/字体到位、重排缩回去）：由
+     observeViewElement() 盯 .epub-view 元素高度，一套补偿到底，正负都补。
+   - 「正在读的这一章（跨视口）」里、位于视口上方的插图变高：由 watchGrowth() 按图补。
+   两者按「整章是否在视口上方」严格分工，互不重叠。 */
 function scroller() {
   const m = rendition && rendition.manager
   return (m && m.container) || null
+}
+
+const viewHeights = new WeakMap()
+let viewHeightRO = null
+
+/** 盯每个章节元素的真实高度变化：整块在视口上方时，高度变了多少就补多少 scrollTop */
+function observeViewElement(view) {
+  try {
+    const el = view && view.element
+    if (!el || typeof ResizeObserver === 'undefined' || viewHeights.has(el)) return
+    viewHeights.set(el, el.getBoundingClientRect().height)
+    if (!viewHeightRO) {
+      viewHeightRO = new ResizeObserver((entries) => {
+        if (destroyed || displaying) return
+        const c = scroller()
+        if (!c) return
+        const crTop = c.getBoundingClientRect().top
+        for (let i = 0; i < entries.length; i++) {
+          const el = entries[i].target
+          const h = el.getBoundingClientRect().height
+          const prev = viewHeights.get(el)
+          viewHeights.set(el, h)
+          if (!el.isConnected || prev === undefined) continue
+          const d = h - prev
+          if (Math.abs(d) < 0.5) continue
+          const top = el.getBoundingClientRect().top - crTop + c.scrollTop
+          // 整块（旧高度下缘）在视口上方：它变高/变矮会把正在读的内容顶下去/拉上来。
+          // 首屏章节（top=0、prev>0、scrollTop=0）不满足 top+prev<=scrollTop，自然不会动；
+          // 往头顶 prepend 进来的空章节 prev=0，0→H 撑开时正好满足，会被补 H。
+          if (top + prev <= c.scrollTop + 0.5) setScrollTop(c, c.scrollTop + d)
+        }
+      })
+    }
+    viewHeightRO.observe(el)
+  } catch (e) {
+    /* ignore */
+  }
 }
 
 function watchGrowth(contents) {
@@ -729,15 +967,20 @@ function watchGrowth(contents) {
     for (const img of doc.querySelectorAll('img')) imgH.set(img, img.getBoundingClientRect().height)
   }
   snapImgs()
-  let docH = doc.documentElement.scrollHeight
+  // 缓存章节元素（iframe）上一次的高度。判断「整章是否已在视口上方」必须用变化前的高度：
+  // 图变高后再量，原本整个在视口上方的章会伸进视口，被误判成还有内容在看，
+  // 于是 watchGrowth 和 viewHeightRO 会同时补一次（叠成两倍跳动）。
+  let fePrevH = fe.getBoundingClientRect().height
 
   const ro = new ResizeObserver(() => {
     const c = scroller()
-    if (destroyed || !c) return
+    if (destroyed || !c || displaying) return
     // 这一章在滚动容器里的绝对顶部。
     // 注意坐标要减掉滚动容器自己的 top：阅读区上面还有工具栏（宿主容器不是从屏幕 0 开始），
     // 不减的话会多算一个工具栏高度，靠近视口顶边、还没滚出去的插图也会被当成「在上方」补位。
     const base = fe.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop
+    // 停在最顶上（scrollTop≈0）时，第一屏内容本身变高不算「上方变了」，不能把它顶出屏幕
+    const atTop = c.scrollTop <= 0.5
     let push = 0
 
     for (const img of doc.querySelectorAll('img')) {
@@ -747,22 +990,25 @@ function watchGrowth(contents) {
         imgH.set(img, h)
         continue
       }
-      if (h - prev > 0.5) {
+      const d = h - prev
+      if (Math.abs(d) > 0.5) {
         const top = base + img.getBoundingClientRect().top
-        // 整张图在视口上方（下缘严格在视口顶之上）时，它变高才会把正在读的内容往下顶；
-        // 停在书最开头（scrollTop=0）时封面图本来就是第一屏内容，不能把它顶出去
-        if (top + prev <= c.scrollTop - 2) push += h - prev
+        // 整张图在视口上方（下缘到视口顶为止，含正好贴边）时，它变高/变矮会把正在读的
+        // 内容顶下去/拉上来，按差值补回来（可正可负，缩回去也得补）
+        if (!atTop && top + Math.min(prev, h) <= c.scrollTop + 0.5) push += d
       }
       imgH.set(img, h)
     }
 
-    const h2 = doc.documentElement.scrollHeight
-    const dDoc = h2 - docH
-    docH = h2
-    // 没有图片参与（字体/样式）且整章都在视口上方时，按章节增量补
-    if (push <= 0 && dDoc > 0.5 && base + (h2 - dDoc) <= c.scrollTop - 2) push = dDoc
+    // 整章（按变化前的章节元素高度 fePrevH 判断，和 observeViewElement 用同一个量）都在
+    // 视口上方时，交给元素级补偿统一处理，这里不重复补。不用实时量到的高度：iframe 元素
+    // 的高度在内容撑开后才会异步更新，一量一取谁先谁后都可能把贴边的那章算成「还在视口里」。
+    const el = fe.parentElement
+    const aboveBefore = base + fePrevH <= c.scrollTop + 0.5
+    fePrevH = fe.getBoundingClientRect().height
+    if (el && !atTop && aboveBefore) return
 
-    if (push > 0.5) setScrollTop(c, c.scrollTop + push)
+    if (Math.abs(push) > 0.5) setScrollTop(c, c.scrollTop + push)
   })
   ro.observe(doc.documentElement)
   doc.__rdRO = ro
@@ -781,12 +1027,20 @@ function bindTaps(contents) {
   let x0 = 0
   let y0 = 0
   let moved = false
+  let multiTouch = false
   let suppressClick = false
   doc.addEventListener(
     'touchstart',
     (e) => {
       userInteracted = true
       noteTouch()
+      // 双指手势（缩放/多指误触）不参与翻页判断，也不记起点
+      if (e.touches && e.touches.length > 1) {
+        moved = false
+        multiTouch = true
+        return
+      }
+      multiTouch = false
       const t = e.changedTouches[0]
       x0 = t.clientX
       y0 = t.clientY
@@ -798,6 +1052,7 @@ function bindTaps(contents) {
   doc.addEventListener(
     'touchmove',
     (e) => {
+      if (multiTouch) return
       moved = true
       noteTouch()
       const t = e.touches && e.touches[0]
@@ -813,7 +1068,21 @@ function bindTaps(contents) {
   doc.addEventListener(
     'touchend',
     (e) => {
+      // 松开也记一次触摸时间：guardScroll 据此判断「还在手感/惯性期」，不掐断滑行
+      noteTouch()
+      if (multiTouch) {
+        if (!e.touches || e.touches.length === 0) multiTouch = false
+        moved = false
+        return
+      }
       if (!moved) return
+      // 正在拖选文字（选词/光标）时松手不当作翻页手势
+      try {
+        const sel = doc.getSelection()
+        if (sel && String(sel).trim()) return
+      } catch (err) {
+        /* ignore */
+      }
       const t = e.changedTouches[0]
       const dx = t.clientX - x0
       const dy = t.clientY - y0
@@ -954,7 +1223,14 @@ function onScroll() {
   clearTimeout(scrollTimer)
   scrollTimer = setTimeout(() => {
     if (destroyed || !rendition) return
-    const cur = rendition.location || null
+    let cur = rendition.location || null
+    try {
+      // lightenLocate() 已把 currentLocation() 改成只读零重排，长章里滚半天没跨章时
+      // rendition.location 可能是旧的，这里现算一次更准（失败退回缓存值）
+      cur = rendition.currentLocation() || cur
+    } catch (e) {
+      /* ignore */
+    }
     const cfi = (cur && cur.start && cur.start.cfi) || ''
     const pct = locationPercent(cur)
     const payload = { loc: cfi }
@@ -962,6 +1238,17 @@ function onScroll() {
     emit('progress', payload)
     lastProgressAt = Date.now()
   }, 240)
+}
+
+/** 滚动容器（非 iframe 区域，如上下留白/边缘）上的手指：记触摸时间，防误触守卫 */
+function onScrollerTouchStart() {
+  userInteracted = true
+  noteTouch()
+}
+
+/** 松手也要记时间：惯性滑行期间 guardScroll 不能把正常前进当异常倒退 */
+function onScrollerTouchEnd() {
+  noteTouch()
 }
 
 /**
@@ -1050,9 +1337,40 @@ function applyResize() {
   tuneContinuous()
 }
 
+let styleAnchorTimer = 0
+/**
+ * 改字号/行距/边距后：主题样式已由 applyTheme 写进各 iframe 文档，浏览器会自动重排，
+ * 但缓存文档/已显示 iframe 里的插图占位是按旧正文宽度写死的（改边距后尤其会错位），
+ * 而且重排后 scrollTop 不变会让正在读的段落「漂走」。这里先按新宽度重写插图尺寸，
+ * 再等重排落定（iframe 高度是异步回写的，连锚几次）按比例回到原阅读位置，同 applyResize。
+ */
+function relayoutForStyleChange() {
+  if (!rendition || destroyed) return
+  const c = scroller()
+  if (!c) return
+  const beforeMax = c.scrollHeight - c.clientHeight
+  const ratio = beforeMax > 0 ? c.scrollTop / beforeMax : 0
+  restyleCachedImageSizes()
+  clearTimeout(styleAnchorTimer)
+  let tries = 0
+  const fix = () => {
+    if (destroyed || !rendition) return
+    const sc = scroller()
+    if (!sc) return
+    const max = sc.scrollHeight - sc.clientHeight
+    if (ratio > 0 && max > 0) setScrollTop(sc, ratio * max)
+    tries += 1
+    if (tries < 3) styleAnchorTimer = setTimeout(fix, 180)
+  }
+  styleAnchorTimer = setTimeout(fix, 90)
+}
+
 onMounted(async () => {
   try {
     book = ePub(props.buffer)
+    // 内容 hook（主题样式 + 插图预占位）要在创建 book 后立刻挂上：book.spine 在构造时就有了，
+    // 这样任何提前解析章节的流程（定位表生成/预载等）都会走同一套 hook，不会因缓存章节跳过
+    hookThemeBeforeLoad()
     rendition = book.renderTo(host.value, {
       width: '100%',
       height: '100%',
@@ -1072,8 +1390,7 @@ onMounted(async () => {
     // 等 spine 就绪再定位，否则章节查不到会从头开始，跨端续读就丢了
     // 加超时兜底：坏文件也不该一直转圈
     await Promise.race([book.ready.catch(() => {}), new Promise((r) => setTimeout(r, 8000))])
-    // 主题样式随章节 XHTML 一起进 iframe：必须在第一次 display 之前挂上
-    hookThemeBeforeLoad()
+    // （主题样式与插图预占位的 hook 已在创建 book 后立刻挂上，见 hookThemeBeforeLoad）
     // 先把上次存下的定位表装回去，这样首屏的百分比就是按字符算的，不会显示成「第几章」
     const cachedLocations = loadCachedLocations()
     let startTarget = resolveTarget(props.startLoc)
@@ -1121,10 +1438,9 @@ onMounted(async () => {
         // （滚到封面下缘后突然跳到目录后面、进度 0% → 3% 就是这个）。位置补偿只留一套。
         scroller.style.overflowAnchor = 'none'
         scroller.addEventListener('scroll', onScroll, { passive: true })
-        scroller.addEventListener('touchstart', () => {
-          userInteracted = true
-          noteTouch()
-        }, { passive: true })
+        scroller.addEventListener('touchstart', onScrollerTouchStart, { passive: true })
+        scroller.addEventListener('touchend', onScrollerTouchEnd, { passive: true })
+        scroller.addEventListener('touchcancel', onScrollerTouchEnd, { passive: true })
       }
     }
     // 开发期调试钩子：方便用 CDP 检查滚动/定位行为，生产构建不会保留
@@ -1145,10 +1461,10 @@ onMounted(async () => {
       await book.ready
       if (destroyed) return
       if (!cachedLocations) {
-        // epub.js 默认每章之间空等 100ms（几十章就要好几秒），这段时间百分比只能空着；
-        // 解析本身很快，直接不等待（pause=0）让定位表尽快可用（只跑一次，之后直接读缓存）
+        // epub.js 默认每章之间空等 100ms；设 0 会让几十上百章连续跑在 JS 主线程里，
+        // 刚开书那几秒手指滑不动。给 16ms：每章让出一帧给触摸/滚动，进度条稍后照样准（只跑一次）
         try {
-          book.locations.pause = 0
+          book.locations.pause = 16
         } catch (e) {
           /* ignore */
         }
@@ -1184,7 +1500,12 @@ onMounted(async () => {
 
 watch(
   () => [props.settings.fontSize, props.settings.lineHeight, props.settings.margin, props.settings.theme, props.settings.nightLevel],
-  () => applyTheme()
+  (n, o) => {
+    // 字号/行距/边距会改变正文和插图的实际排版尺寸，主题/夜间档位只改颜色
+    const layoutChanged = !o || n[0] !== o[0] || n[1] !== o[1] || n[2] !== o[2]
+    applyTheme()
+    if (layoutChanged) relayoutForStyleChange()
+  }
 )
 
 onBeforeUnmount(() => {
@@ -1192,10 +1513,30 @@ onBeforeUnmount(() => {
   clearTimeout(alignTimer)
   clearTimeout(resizeTimer)
   clearTimeout(scrollTimer)
+  clearTimeout(styleAnchorTimer)
   if (observer) observer.disconnect()
+  if (viewHeightRO) {
+    viewHeightRO.disconnect()
+    viewHeightRO = null
+  }
   try {
-    const scroller = rendition && rendition.manager && rendition.manager.container
-    if (scroller) scroller.removeEventListener('scroll', onScroll)
+    imgDimCache.clear()
+  } catch (e) {
+    /* ignore */
+  }
+  try {
+    const m = rendition && rendition.manager
+    if (m && m.__rdCleanup) {
+      clearTimeout(m.__rdCleanup)
+      m.__rdCleanup = null
+    }
+    const scroller = m && m.container
+    if (scroller) {
+      scroller.removeEventListener('scroll', onScroll)
+      scroller.removeEventListener('touchstart', onScrollerTouchStart)
+      scroller.removeEventListener('touchend', onScrollerTouchEnd)
+      scroller.removeEventListener('touchcancel', onScrollerTouchEnd)
+    }
   } catch (e) {
     /* ignore */
   }
