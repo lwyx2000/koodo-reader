@@ -270,6 +270,10 @@ final class PdfReaderScreen extends FrameLayout {
                     // 4.4 设备内存小，限制单页位图不超过约 1600px 宽
                     if (w > 1600) { h = (int) ((long) h * 1600 / w); w = 1600; }
                     bm = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+                    // 关键：renderPageBitmap 依赖 mNativePagesPtr 里已有该页指针，
+                    // 必须先把页面加载进 native 层，否则 ptr.longValue() 抛 NPE，
+                    // 库内部吞掉异常只打 "mContext may be null"，页面就一直出不来。
+                    core.openPage(doc, idx);
                     core.renderPageBitmap(doc, bm, idx, 0, 0, w, h);
                     final Bitmap fbm = bm;
                     ui.post(new Runnable() {

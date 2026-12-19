@@ -1,13 +1,13 @@
 {
-  "version": "1.6.0",
-  "versionCode": 12,
+  "version": "1.6.1",
+  "versionCode": 13,
   "filename": "book-library-eink.apk",
   "notes": [
-    "兼容版改用纯原生电纸版内核：不依赖 WebView / Crosswalk，Android 4.4.2（如 Leadpie X1 墨水屏）可稳定运行，不再因图形内核崩溃",
-    "新增 PDF 阅读：按页显示、左右滑翻页、跳页；EPUB / TXT 仍为左右滑分页，进度与书库同步",
-    "此版本为独立安装包（包名 com.sos.booklibrary.eink），与旧兼容版可并存"
+    "修复 PDF 打开一直卡在加载：渲染前先把页面载入原生层（openPage），解决 4.4 上 PDFium 空指针导致的白屏",
+    "提高墨水屏对比度：正文改纯黑，底色与线条/次要文字整体加深，阅读更清晰",
+    "新增底部导航：电子书 / 我的 两个页面一键切换"
   ],
-  "builtAt": "2026-12-19T13:45:00.000Z",
+  "builtAt": "2026-12-19T14:20:00.000Z",
   "size": 6218813,
-  "sha256": "f0f60347ad579ea39c598dd46c0eb7c851790b8e3deb5fbf1f402c23f985a1f3"
+  "sha256": "5101419e9bae38d219c6c3f58a29fecfc3c1d5c0dd59012c8dc0682f5ab6fa73"
 }

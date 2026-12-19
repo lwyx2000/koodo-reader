@@ -21,18 +21,19 @@ import java.util.TimeZone;
 final class Util {
     private Util() {}
 
-    static final int PAPER = 0xFFF6F1E6;
-    static final int PAPER_RAISED = 0xFFFDFAF3;
-    static final int COVER = 0xFFE8DFCC;
-    static final int INK = 0xFF3E382F;
-    static final int INK_STRONG = 0xFF1C1A16;
-    static final int MUTED = 0xFF7A7264;
-    static final int FAINT = 0xFFA79E8E;
-    static final int LINE = 0xFFE0D9CC;
-    static final int LINE_STRONG = 0xFFCBC2B1;
-    static final int ACCENT = 0xFF9D5327;
-    static final int ACCENT_STRONG = 0xFF82431E;
-    static final int ACCENT_SOFT = 0xFFF0E3D5;
+    // 墨水屏灰阶有限，浅色容易发虚：底色尽量提亮，文字/线条整体加深，正文用纯黑。
+    static final int PAPER = 0xFFFBF9F4;
+    static final int PAPER_RAISED = 0xFFFFFFFF;
+    static final int COVER = 0xFFDED5C2;
+    static final int INK = 0xFF1A1815;
+    static final int INK_STRONG = 0xFF000000;
+    static final int MUTED = 0xFF4A453E;
+    static final int FAINT = 0xFF6E675C;
+    static final int LINE = 0xFFC8C1B4;
+    static final int LINE_STRONG = 0xFFA89F90;
+    static final int ACCENT = 0xFF8A4620;
+    static final int ACCENT_STRONG = 0xFF6E3718;
+    static final int ACCENT_SOFT = 0xFFEADBCB;
     static final int DANGER = 0xFF932C1C;
     static final int OK = 0xFF35664A;
 

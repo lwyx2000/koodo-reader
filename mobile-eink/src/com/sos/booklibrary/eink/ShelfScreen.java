@@ -83,15 +83,6 @@ final class ShelfScreen {
         });
         row.addView(syncBtn);
 
-        TextView setBtn = Util.chip(act, "设置");
-        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        setLp.leftMargin = Util.dp(act, 8);
-        setBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                act.showSettings();
-            }
-        });
-        row.addView(setBtn, setLp);
         header.addView(row);
 
         // 搜索框

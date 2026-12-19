@@ -3,19 +3,28 @@ package com.sos.booklibrary.eink;
 import android.app.Activity;
 import android.content.Context;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
-/** 电纸版唯一 Activity：登录 / 书架 / 设置 / 阅读四屏切换，全原生控件。 */
+/** 电纸版唯一 Activity：登录 / 书架 / 设置 / 阅读四屏切换，全原生控件。
+ *  书架与设置共用一个常驻底部导航（电子书 / 我的），登录和阅读时隐藏。 */
 public class MainActivity extends Activity {
     private static final int SCREEN_LOGIN = 0;
     private static final int SCREEN_SHELF = 1;
     private static final int SCREEN_SETTINGS = 2;
     private static final int SCREEN_READER = 3;
 
-    private FrameLayout root;
+    private LinearLayout root;
+    private FrameLayout content;
+    private LinearLayout navBar;
+    private TextView tabBooks;
+    private TextView tabMe;
+
     private LoginScreen login;
     private ShelfScreen shelf;
     private SettingsScreen settings;
@@ -26,9 +35,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        root = new FrameLayout(this);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Util.PAPER);
         setContentView(root);
+
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        buildNavBar();
+        root.addView(navBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         login = new LoginScreen(this);
         shelf = new ShelfScreen(this);
@@ -38,25 +56,70 @@ public class MainActivity extends Activity {
         else showLogin();
     }
 
+    /** 底部只有两个入口：电子书（书架）与我的（设置）。 */
+    private void buildNavBar() {
+        navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setBackgroundColor(Util.PAPER_RAISED);
+        View divider = new View(this);
+        divider.setBackgroundColor(Util.LINE);
+        navBar.addView(divider, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Util.dp(this, 1))));
+
+        tabBooks = navTab("电子书");
+        tabBooks.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showShelf(); }
+        });
+        tabMe = navTab("我的");
+        tabMe.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showSettings(); }
+        });
+        navBar.addView(tabBooks, new LinearLayout.LayoutParams(0, Util.dp(this, 54), 1f));
+        navBar.addView(tabMe, new LinearLayout.LayoutParams(0, Util.dp(this, 54), 1f));
+    }
+
+    private TextView navTab(String label) {
+        TextView t = Util.text(this, label, 15, Util.MUTED, false);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private void highlightNav(int tab) {
+        tabBooks.setTextColor(tab == 1 ? Util.ACCENT_STRONG : Util.MUTED);
+        tabBooks.setTypeface(tab == 1 ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+        tabMe.setTextColor(tab == 2 ? Util.ACCENT_STRONG : Util.MUTED);
+        tabMe.setTypeface(tab == 2 ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+    }
+
+    private void setNavVisible(boolean visible) {
+        navBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
     private void setScreen(View v) {
-        root.removeAllViews();
-        root.addView(v, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        content.removeAllViews();
+        content.addView(v, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
     void showLogin() {
         showing = SCREEN_LOGIN;
+        setNavVisible(false);
         setScreen(login.getView());
         login.onShown();
     }
 
     void showShelf() {
         showing = SCREEN_SHELF;
+        setNavVisible(true);
+        highlightNav(1);
         setScreen(shelf.getView());
         shelf.onShown();
     }
 
     void showSettings() {
         showing = SCREEN_SETTINGS;
+        setNavVisible(true);
+        highlightNav(2);
         setScreen(settings.getView());
         settings.onShown();
     }
@@ -80,6 +143,7 @@ public class MainActivity extends Activity {
     void openReader(Book b) {
         destroyReaders();
         showing = SCREEN_READER;
+        setNavVisible(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if ("pdf".equals(b.ext())) {
             pdfReader = new PdfReaderScreen(this, b);
