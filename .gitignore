@@ -82,3 +82,11 @@ kookit-extra-browser.mjs
 # WorkBuddy 会话数据
 .workbuddy
 .workbuddy/
+
+# 电纸版（Android 4.4 原生构建）
+mobile-eink/build/
+mobile-eink/apk/
+
+# 电纸版（Android 4.4 原生构建）
+mobile-eink/build/
+mobile-eink/apk/
