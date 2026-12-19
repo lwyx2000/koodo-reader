@@ -577,8 +577,9 @@ function watchGrowth(contents) {
       }
       if (h - prev > 0.5) {
         const top = base + img.getBoundingClientRect().top
-        // 整张图在视口上方时，它变高只会把正在读的内容往下顶
-        if (top + prev <= c.scrollTop + 2) push += h - prev
+        // 整张图在视口上方（下缘严格在视口顶之上）时，它变高才会把正在读的内容往下顶；
+        // 停在书最开头（scrollTop=0）时封面图本来就是第一屏内容，不能把它顶出去
+        if (top + prev <= c.scrollTop - 2) push += h - prev
       }
       imgH.set(img, h)
     }
@@ -587,7 +588,7 @@ function watchGrowth(contents) {
     const dDoc = h2 - docH
     docH = h2
     // 没有图片参与（字体/样式）且整章都在视口上方时，按章节增量补
-    if (push <= 0 && dDoc > 0.5 && base + (h2 - dDoc) <= c.scrollTop + 2) push = dDoc
+    if (push <= 0 && dDoc > 0.5 && base + (h2 - dDoc) <= c.scrollTop - 2) push = dDoc
 
     if (push > 0.5) setScrollTop(c, c.scrollTop + push)
   })
@@ -941,6 +942,10 @@ onMounted(async () => {
       if (scroller) {
         // 防止滚到边界时整页回弹，造成「内容又滑下来」的错觉
         scroller.style.overscrollBehavior = 'contain'
+        // 关掉浏览器自带的 scroll anchoring：上方图片/字体晚到位变高时，Chrome 会自动把
+        // scrollTop 补一遍，watchGrowth 又补一遍，正文会「刷新」似的一下往前跳两倍高度
+        // （滚到封面下缘后突然跳到目录后面、进度 0% → 3% 就是这个）。位置补偿只留一套。
+        scroller.style.overflowAnchor = 'none'
         scroller.addEventListener('scroll', onScroll, { passive: true })
         scroller.addEventListener('touchstart', () => {
           userInteracted = true
